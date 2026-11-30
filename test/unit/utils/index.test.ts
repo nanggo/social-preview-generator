@@ -69,6 +69,32 @@ describe('Utility Functions', () => {
   });
 
   describe('wrapText', () => {
+    it('fills the last line before adding an ellipsis', () => {
+      expect(wrapText('two words fit', 156, 20, 1)).toEqual(['two words fit']);
+      expect(wrapText('First line next words', 120, 20, 2)).toEqual([
+        'First line',
+        'next words',
+      ]);
+      expect(wrapText('First line next words overflow', 120, 20, 2)).toEqual([
+        'First line',
+        'next wo...',
+      ]);
+    });
+
+    it('keeps consecutive oversized words within both the width and line count', () => {
+      expect(wrapText('abcdefgh ijklmnop qrstuvwx', 72, 20, 2)).toEqual([
+        'abc...',
+        'ijk...',
+      ]);
+      expect(wrapText('one abcdefgh', 72, 20, 2)).toEqual(['one', 'abc...']);
+    });
+
+    it('keeps truncation within narrow widths and cuts at grapheme boundaries', () => {
+      expect(wrapText('A😀BC more', 60, 20, 1)).toEqual(['A...']);
+      expect(wrapText('long', 24, 20, 1)).toEqual(['..']);
+      expect(wrapText('long', 0, 20, 1)).toEqual([]);
+    });
+
     it('should wrap text to multiple lines', () => {
       const text = 'This is a very long line that should be wrapped';
       const result = wrapText(text, 200, 20, 3);

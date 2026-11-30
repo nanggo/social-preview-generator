@@ -2,6 +2,8 @@
  * Common utility functions shared across the project
  */
 
+import { estimateGraphemeWidth, graphemeSegmenter } from './text-width';
+
 // Re-export logger utilities
 export * from './logger';
 
@@ -177,62 +179,58 @@ export function wrapText(
   maxLines: number,
   fontFamily: 'inter' | 'default' = 'default'
 ): string[] {
-  // Font-specific character width multipliers
-  const fontMultipliers = {
-    inter: 0.55, // Inter font is more condensed
-    default: 0.6, // Default system font
-  };
-
-  const avgCharWidth = fontSize * fontMultipliers[fontFamily];
-  const maxCharsPerLine = Math.floor(maxWidth / avgCharWidth);
-
-  // Handle empty text
-  if (!text.trim()) {
+  const minGlyphWidth = fontSize * (fontFamily === 'inter' ? 0.55 : 0.6);
+  const spaceWidth = estimateGraphemeWidth(' ', fontSize);
+  const normalized = text.trim();
+  if (!normalized || maxWidth < minGlyphWidth || maxLines < 1) {
     return [];
   }
 
-  const words = text.split(' ');
+  // Retain the template's usual width allowance and reserve extra room for wide glyphs.
+  function glyphWidth(grapheme: string): number {
+    if (grapheme === ' ') return spaceWidth;
+    return Math.max(minGlyphWidth, estimateGraphemeWidth(grapheme, fontSize, minGlyphWidth));
+  }
+
+  function measureWord(word: string): number {
+    let width = 0;
+    for (const { segment } of graphemeSegmenter.segment(word)) {
+      width += glyphWidth(segment);
+      if (width > maxWidth) break;
+    }
+    return width;
+  }
+
+  function ellipsizeLine(line: string): string {
+    const dotWidth = glyphWidth('.');
+    const ellipsis = '.'.repeat(Math.min(3, Math.floor(maxWidth / dotWidth)));
+    const availableWidth = maxWidth - ellipsis.length * dotWidth;
+    let width = 0;
+    let end = 0;
+    for (const { segment } of graphemeSegmenter.segment(line)) {
+      width += glyphWidth(segment);
+      if (width > availableWidth) break;
+      end += segment.length;
+    }
+    return line.slice(0, end).trimEnd() + ellipsis;
+  }
+
+  const words = normalized.split(/\s+/u);
   const lines: string[] = [];
-  let currentLine = '';
-
-  for (let i = 0; i < words.length; i++) {
-    const word = words[i];
-    const testLine = currentLine ? `${currentLine} ${word}` : word;
-
-    if (testLine.length <= maxCharsPerLine) {
-      currentLine = testLine;
-    } else {
-      if (currentLine) {
-        lines.push(currentLine);
-        currentLine = word;
-      } else {
-        // Word is too long, truncate it
-        lines.push(word.substring(0, maxCharsPerLine - 3) + '...');
-        currentLine = '';
-      }
+  let nextWord = 0;
+  while (nextWord < words.length && lines.length < maxLines) {
+    let line = words[nextWord++];
+    let lineWidth = measureWord(line);
+    while (nextWord < words.length) {
+      const candidateWidth = lineWidth + spaceWidth + measureWord(words[nextWord]);
+      if (candidateWidth > maxWidth) break;
+      lineWidth = candidateWidth;
+      line += ` ${words[nextWord++]}`;
     }
 
-    // Check if we've reached max lines
-    if (lines.length >= maxLines - 1 && currentLine) {
-      const remainingWords = words.slice(i + 1);
-      if (remainingWords.length > 0) {
-        // Add ellipsis if there's more text
-        const truncatedLine = currentLine.substring(0, maxCharsPerLine - 3) + '...';
-        lines.push(truncatedLine);
-      } else {
-        lines.push(currentLine);
-      }
-      break;
-    }
-  }
-
-  if (currentLine && lines.length < maxLines) {
-    lines.push(currentLine);
-  }
-
-  // Ensure we have at least one line for very short text that needs wrapping
-  if (lines.length === 0 && currentLine) {
-    lines.push(currentLine);
+    const hasHiddenWords = lines.length + 1 === maxLines && nextWord < words.length;
+    const needsEllipsis = lineWidth > maxWidth || hasHiddenWords;
+    lines.push(needsEllipsis ? ellipsizeLine(line) : line);
   }
 
   return lines;

@@ -25,7 +25,7 @@ import { validateImageBuffer } from '../utils/image-security';
 import { metadataCache } from '../utils/cache';
 import { logger } from '../utils/logger';
 import { MAX_TEXT_LENGTH } from '../constants/security';
-import { truncateText } from '../utils/validators/text';
+import { sanitizeControlChars, truncateText } from '../utils/validators/text';
 import {
   NetworkRequestAbortedError,
   NetworkRequestDeadlineError,
@@ -498,6 +498,36 @@ async function fetchOpenGraphData(
       throw new Error('Failed to parse Open Graph data');
     }
 
+    // OGS fills missing OG fields from ordinary HTML. Distinguish a declared
+    // OG value from that fallback only when it would change a Twitter card.
+    if (
+      hasCompetingValues(result.ogTitle, result.twitterTitle) ||
+      hasCompetingValues(result.ogDescription, result.twitterDescription) ||
+      (result.twitterImage && hasCompetingValues(
+        resolveHttpUrl(extractImageUrlFromData(result.ogImage), finalUrl),
+        resolveHttpUrl(extractImageUrlFromData(result.twitterImage), finalUrl)
+      ))
+    ) {
+      const { result: declared, error: declarationError } = await ogs({
+        html,
+        onlyGetOpenGraphInfo: true,
+      });
+      if (declarationError) throw new Error('Failed to parse Open Graph data');
+
+      return {
+        data: {
+          ...result,
+          htmlTitle: result.ogTitle,
+          htmlDescription: result.ogDescription,
+          htmlImage: result.ogImage,
+          ogTitle: declared.ogTitle,
+          ogDescription: declared.ogDescription,
+          ogImage: declared.ogImage,
+        },
+        finalUrl,
+      };
+    }
+
     return { data: result, finalUrl };
   } catch (parseError) {
     throw new PreviewGeneratorError(
@@ -508,6 +538,11 @@ async function fetchOpenGraphData(
   }
 }
 
+function hasCompetingValues(left: unknown, right: unknown): boolean {
+  return typeof left === 'string' && typeof right === 'string' &&
+    left.trim() !== '' && right.trim() !== '' && left !== right;
+}
+
 /**
  * Parse and normalize metadata from Open Graph data
  */
@@ -516,13 +551,14 @@ function parseMetadata(ogData: Record<string, unknown>, url: string): ExtractedM
 
   // Extract title (prioritize OG title, then Twitter, then HTML title)
   const title =
-    firstCleanText(ogData.ogTitle, ogData.twitterTitle, ogData.dcTitle, ogData.title) ||
+    firstCleanText(ogData.ogTitle, ogData.twitterTitle, ogData.htmlTitle, ogData.dcTitle, ogData.title) ||
     urlObj.hostname;
 
   // Extract description
   const description = firstCleanText(
     ogData.ogDescription,
     ogData.twitterDescription,
+    ogData.htmlDescription,
     ogData.dcDescription,
     ogData.description
   );
@@ -530,7 +566,8 @@ function parseMetadata(ogData: Record<string, unknown>, url: string): ExtractedM
   // Extract image URL (prioritize OG image, then Twitter image)
   const image =
     resolveHttpUrl(extractImageUrlFromData(ogData.ogImage), url) ??
-    resolveHttpUrl(extractImageUrlFromData(ogData.twitterImage), url);
+    resolveHttpUrl(extractImageUrlFromData(ogData.twitterImage), url) ??
+    resolveHttpUrl(extractImageUrlFromData(ogData.htmlImage), url);
 
   // Extract site name
   const siteName =
@@ -610,7 +647,7 @@ function cleanText(text: string): string {
     .replace(/\s+/g, ' ')
     .trim();
 
-  return truncateText(cleaned, MAX_TEXT_LENGTH);
+  return sanitizeControlChars(truncateText(cleaned, MAX_TEXT_LENGTH));
 }
 
 /**
