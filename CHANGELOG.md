@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.6.2
+
+### Fixes
+
+- Fill the last available line before adding an ellipsis and account for wide glyphs when wrapping preview text.
+- Prefer explicit Open Graph fields, then Twitter Card fields, then HTML fallbacks when selecting the title, description, and cover image.
+- Apply EXIF orientation before cropping background photos so portrait photos appear upright.
+
+### Dependencies
+
+- Update the minimum supported versions of Axios, DOMPurify, file-type, open-graph-scraper, and Sharp within their existing major versions.
+
 ## 0.6.1
 
 ### Security
