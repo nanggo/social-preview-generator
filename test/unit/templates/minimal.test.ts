@@ -1,3 +1,4 @@
+import sharp from 'sharp';
 import { minimalTemplate, generateMinimalOverlay } from '../../../src/templates/minimal';
 import { ExtractedMetadata, PreviewOptions } from '../../../src/types';
 
@@ -103,6 +104,33 @@ describe('Minimal Template', () => {
       const titleElements = svg.match(/class="minimal-title"/g);
       expect(titleElements).toHaveLength(2);
     });
+
+    it.each([
+      'A short guide to writing the 오픈그래프 카드에서 작동하는 소셜 미리보기 생성기',
+      'A short guide to writing the WWWWWW MMMMMM WWWWWW MMMMMM',
+    ])('keeps wide title glyphs inside the card: %s', async (title) => {
+      const svg = generateMinimalOverlay({ title, url: mockMetadata.url }, 1200, 630);
+      // Isolate the two title lines from the decorative corners and footer.
+      const titleBand = await sharp(Buffer.from(svg))
+        .extract({ left: 0, top: 200, width: 1200, height: 240 })
+        .png()
+        .toBuffer();
+      const { info } = await sharp(titleBand)
+        .trim({ background: '#ffffff' })
+        .toBuffer({ resolveWithObject: true });
+      // Allow for installed font differences while guarding both side margins.
+      expect(info.width).toBeGreaterThan(100);
+      expect(info.width).toBeLessThanOrEqual(1100);
+    });
+
+    it.each(['Достопримечательности', 'Χαρακτηριστικότερα'])(
+      'keeps proportional Unicode words that fit on one title line: %s',
+      (title) => {
+        const svg = generateMinimalOverlay({ title, url: mockMetadata.url }, 1200, 630);
+        expect(svg).toContain(title);
+        expect(svg.match(/class="minimal-title"/g)).toHaveLength(1);
+      }
+    );
 
     it('should handle missing description gracefully', () => {
       const noDescMetadata: ExtractedMetadata = {

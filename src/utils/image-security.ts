@@ -454,14 +454,15 @@ export function createSecureSharpInstance(imageBuffer: Buffer): Sharp {
 }
 
 /**
- * Execute a Sharp operation with direct instance creation
- * Use this for one-shot operations
+ * Open background images in display orientation before resizing and cropping.
  */
 export async function withSecureSharp<T>(
   imageBuffer: Buffer,
   operation: (sharp: Sharp) => Promise<T>
 ): Promise<T> {
-  const sharpInstance = applySharpProcessingTimeout(sharp(imageBuffer, SHARP_SECURITY_CONFIG));
+  const sharpInstance = applySharpProcessingTimeout(
+    sharp(imageBuffer, { ...SHARP_SECURITY_CONFIG, autoOrient: true })
+  );
   return await operation(sharpInstance);
 }
 

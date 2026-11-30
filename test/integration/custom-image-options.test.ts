@@ -41,6 +41,32 @@ describe('public custom-template image processing', () => {
     );
   });
 
+  it('orients an EXIF-tagged photo before the centered cover crop', async () => {
+    // Stored left-to-right; orientation 6 makes these horizontal bands in a portrait.
+    const bands = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="240" height="120">
+      <rect width="240" height="120" fill="red"/>
+      <rect x="40" width="80" height="120" fill="lime"/>
+      <rect x="120" width="80" height="120" fill="blue"/>
+      <rect x="200" width="40" height="120" fill="yellow"/>
+    </svg>`);
+    const photo = await sharp(bands).withMetadata({ orientation: 6 }).jpeg().toBuffer();
+    vi.mocked(fetchImage).mockResolvedValue(photo);
+
+    const card = await generateImageWithTemplate(metadata, template, {
+      width: 120, height: 160, quality: 100,
+    });
+    const { data, info } = await sharp(card).raw().toBuffer({ resolveWithObject: true });
+    expect(info).toMatchObject({ width: 120, height: 160, channels: 3 });
+
+    // The cover crop removes the 40-pixel red and yellow ends of the oriented photo.
+    const top = (10 * info.width + 20) * info.channels;
+    const bottom = (150 * info.width + 20) * info.channels;
+    expect(data[top + 1]).toBeGreaterThan(245);
+    expect(data[top]).toBeLessThan(10);
+    expect(data[bottom + 2]).toBeGreaterThan(245);
+    expect(data[bottom]).toBeLessThan(10);
+  });
+
   it('applies contrast to pixels and preserves the neutral setting', async () => {
     const baseline = await generateImageWithTemplate(metadata, template, options);
     const neutral = await generateImageWithTemplate(
