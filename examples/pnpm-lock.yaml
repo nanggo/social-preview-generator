@@ -8,7 +8,7 @@ overrides:
   brace-expansion@>=5.0.0 <5.0.12: 5.0.12
   proxy-addr@<2.0.8: 2.0.8
   qs@<6.16.1: 6.16.1
-  minimatch@>=7.0.0 <11.0.1: 11.0.5
+  minimatch@>=7.0.0 <11.0.1: 11.0.12
 
 importers:
 
@@ -283,8 +283,8 @@ packages:
     engines: {node: '>=4'}
     hasBin: true
 
-  minimatch@11.0.5:
-    resolution: {integrity: sha512-snPlVppFcYWfLLFQGhDxUyBcHNtMlWmn3jtj7pEaO+DP8pqL0IvAzXhMYmn1z9ASNtgmwLBdFxSf4tMUB0OTKA==}
+  minimatch@11.0.12:
+    resolution: {integrity: sha512-dGyog28vhmnAFXZovYZ1g2HRZoWBXiVSkNSttBGkPU/1u33JN7ZX/iY+xsXbrDcTkkFfeG9kLrJ89IuHZvoxRg==}
     engines: {node: 20 || >=22}
 
   ms@2.0.0:
@@ -712,7 +712,7 @@ snapshots:
 
   mime@1.6.0: {}
 
-  minimatch@11.0.5:
+  minimatch@11.0.12:
     dependencies:
       '@isaacs/nonrecursive-glob-match': 1.1.0
       brace-expansion: 5.0.12
@@ -728,7 +728,7 @@ snapshots:
       chokidar: 3.6.0
       debug: 4.4.3(supports-color@5.5.0)
       ignore-by-default: 1.0.1
-      minimatch: 11.0.5
+      minimatch: 11.0.12
       pstree.remy: 1.1.8
       semver: 7.8.5
       simple-update-notifier: 2.0.0
