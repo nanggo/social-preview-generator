@@ -951,7 +951,8 @@ describe('Enhanced Secure Agent', () => {
         (agent as any).addRequest(request, newOrigin);
 
         expect(idleSocket.destroy).toHaveBeenCalledTimes(1);
-        expect(addRequestSpy).toHaveBeenCalledWith(request, newOrigin);
+        // Node 24.24+ forwards the legacy port and localAddress arguments as undefined.
+        expect(addRequestSpy.mock.calls[0]?.slice(0, 2)).toEqual([request, newOrigin]);
         expect(eventOrder).toEqual(['destroy-idle', 'add-request']);
       } finally {
         (http.Agent.prototype as any).addRequest = originalAddRequest;
