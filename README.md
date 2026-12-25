@@ -34,7 +34,7 @@ network targets, applies a built-in template, and returns a JPEG `Buffer`.
 
 ## Requirements
 
-- Node.js 22.13+ on the 22.x line, or Node.js 24+
+- Node.js 22.19+ on the 22.x line, or Node.js 24+
 - A server-side Node.js runtime; this package depends on Sharp and is not a browser library
 
 ## Installation

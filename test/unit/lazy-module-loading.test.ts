@@ -16,7 +16,7 @@ const { validateSvgContent } = require('./dist/utils/image-security.js');
 
 const metadata = { title: 'Title', description: 'Description', url: 'https://example.com/' };
 const loaded = () =>
-  ['axios', 'dompurify', 'jsdom', 'open-graph-scraper', 'parse5'].filter(name =>
+  ['axios', 'dompurify', 'jsdom', 'parse5'].filter(name =>
     Object.keys(require.cache).some(file => file.includes(join('node_modules', name) + sep))
   );
 
@@ -121,7 +121,7 @@ describe('lazy module loading', () => {
         sanitizedSvg: ['dompurify', 'jsdom', 'parse5'],
         requestedUrl: ['axios', 'dompurify', 'jsdom', 'parse5'],
         extractedTitle: 'Stubbed page',
-        extractedUrl: ['axios', 'dompurify', 'jsdom', 'open-graph-scraper', 'parse5'],
+        extractedUrl: ['axios', 'dompurify', 'jsdom', 'parse5'],
       });
     });
 
@@ -148,7 +148,7 @@ describe('lazy module loading', () => {
     });
 
     afterEach(() => {
-      for (const name of ['axios', 'open-graph-scraper', 'jsdom']) {
+      for (const name of ['axios', 'parse5', 'jsdom']) {
         vi.doUnmock(name);
       }
       vi.resetModules();
@@ -156,7 +156,7 @@ describe('lazy module loading', () => {
 
     it('should report a module that cannot be loaded as an ordinary failure', async () => {
       vi.doMock('axios', failToLoad);
-      vi.doMock('open-graph-scraper', failToLoad);
+      vi.doMock('parse5', failToLoad);
       vi.doMock('jsdom', failToLoad);
       const extractor = await import('../../src/core/metadata-extractor');
       const { validateSvgContent } = await import('../../src/utils/image-security');
@@ -179,7 +179,7 @@ describe('lazy module loading', () => {
     });
 
     it('should report a page parser that cannot be loaded as a parse failure', async () => {
-      vi.doMock('open-graph-scraper', failToLoad);
+      vi.doMock('parse5', failToLoad);
       const { extractMetadata } = await import('../../src/core/metadata-extractor');
 
       await expect(extractMetadata(PAGE_URL)).rejects.toMatchObject({

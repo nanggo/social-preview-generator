@@ -33,7 +33,7 @@ import {
 import { createSecurityPolicyError } from '../utils/security-policy-error';
 import { createSafeErrorDetails, getSafeUrlOrigin } from '../utils/network-diagnostics';
 import { decodeHtml } from '../utils/html-decoding';
-import { reduceHtml } from '../utils/html-reduction';
+import { readHtmlMetadata } from '../utils/html-reduction';
 import { isPrivateOrReservedIP } from '../utils/ip-validation';
 
 // Allowed MIME types for images
@@ -419,7 +419,7 @@ async function validateUrlSecurity(
 }
 
 /**
- * Fetch Open Graph data using open-graph-scraper
+ * Fetch the page and extract metadata without making additional requests
  */
 async function fetchOpenGraphData(
   url: string,
@@ -497,48 +497,8 @@ async function fetchOpenGraphData(
     );
   }
 
-  // Phase 2: Parse OG data from fetched HTML
-  // Note: ogs rejects calls with both `html` and `url` — only pass `html`
   try {
-    const reducedHtml = await reduceHtml(html);
-    const { default: ogs } = await import('open-graph-scraper');
-    const { error, result } = await ogs({ html: reducedHtml });
-
-    if (error) {
-      throw new Error('Failed to parse Open Graph data');
-    }
-
-    // OGS fills missing OG fields from ordinary HTML. Distinguish a declared
-    // OG value from that fallback only when it would change a Twitter card.
-    if (
-      hasCompetingValues(result.ogTitle, result.twitterTitle) ||
-      hasCompetingValues(result.ogDescription, result.twitterDescription) ||
-      (result.twitterImage && hasCompetingValues(
-        resolveHttpUrl(extractImageUrlFromData(result.ogImage), finalUrl),
-        resolveHttpUrl(extractImageUrlFromData(result.twitterImage), finalUrl)
-      ))
-    ) {
-      const { result: declared, error: declarationError } = await ogs({
-        html: reducedHtml,
-        onlyGetOpenGraphInfo: true,
-      });
-      if (declarationError) throw new Error('Failed to parse Open Graph data');
-
-      return {
-        data: {
-          ...result,
-          htmlTitle: result.ogTitle,
-          htmlDescription: result.ogDescription,
-          htmlImage: result.ogImage,
-          ogTitle: declared.ogTitle,
-          ogDescription: declared.ogDescription,
-          ogImage: declared.ogImage,
-        },
-        finalUrl,
-      };
-    }
-
-    return { data: result, finalUrl };
+    return { data: await readHtmlMetadata(html), finalUrl };
   } catch (parseError) {
     if (parseError instanceof PreviewGeneratorError) throw parseError;
     throw new PreviewGeneratorError(
@@ -547,11 +507,6 @@ async function fetchOpenGraphData(
       createSafeErrorDetails(parseError)
     );
   }
-}
-
-function hasCompetingValues(left: unknown, right: unknown): boolean {
-  return typeof left === 'string' && typeof right === 'string' &&
-    left.trim() !== '' && right.trim() !== '' && left !== right;
 }
 
 /**

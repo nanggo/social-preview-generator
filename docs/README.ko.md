@@ -34,7 +34,7 @@ reserved network target을 차단한 뒤, 내장 템플릿을 적용해 JPEG `Bu
 
 ## 요구사항
 
-- Node.js 22.13 이상인 22.x 버전 또는 Node.js 24 이상
+- Node.js 22.19 이상인 22.x 버전 또는 Node.js 24 이상
 - Sharp를 사용하는 서버용 Node.js 패키지이며 브라우저 라이브러리가 아닙니다
 
 ## 설치

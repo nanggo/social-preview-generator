@@ -3,12 +3,12 @@ import { extractMetadata, validateMetadata, applyFallbacks, fetchImage } from '.
 import { ErrorType, ExtractedMetadata, PreviewGeneratorError } from '../../src/types';
 import { mockHtmlWithOg, mockHtmlMinimal, mockHtmlWithTwitter } from '../fixtures/mock-html';
 import axios from 'axios';
-import ogs from 'open-graph-scraper';
+import { readHtmlMetadata } from '../../src/utils/html-reduction';
 import * as imageSecurity from '../../src/utils/image-security';
 import { validateRequestSecurity } from '../../src/utils/enhanced-secure-agent';
 
 vi.mock('axios');
-vi.mock('open-graph-scraper');
+vi.mock('../../src/utils/html-reduction', { spy: true });
 vi.mock('../../src/utils/image-security');
 vi.mock('../../src/utils/enhanced-secure-agent', () => ({
   getEnhancedSecureHttpAgent: vi.fn(() => ({ kind: 'http' })),
@@ -21,7 +21,7 @@ vi.mock('../../src/utils/enhanced-secure-agent', () => ({
 }));
 
 const mockedAxios = axios as vi.Mocked<typeof axios>;
-const mockedOgs = ogs as vi.MockedFunction<typeof ogs>;
+const mockedParser = vi.mocked(readHtmlMetadata);
 const mockedImageSecurity = imageSecurity as vi.Mocked<typeof imageSecurity>;
 const mockedValidateRequestSecurity = vi.mocked(validateRequestSecurity);
 
@@ -40,17 +40,12 @@ describe('Metadata Extractor', () => {
         data: mockHtmlWithOg,
       });
 
-      mockedOgs.mockResolvedValueOnce({
-        error: false,
-        result: {
-          ogTitle: 'Test OG Title',
-          ogDescription: 'Test OG Description',
-          ogImage: [{ url: 'https://example.com/image.jpg' }],
-          ogSiteName: 'Test Site',
-          favicon: '/favicon.ico',
-        },
-        html: mockHtmlWithOg,
-        response: {} as any,
+      mockedParser.mockResolvedValueOnce({
+        ogTitle: 'Test OG Title',
+        ogDescription: 'Test OG Description',
+        ogImage: [{ url: 'https://example.com/image.jpg' }],
+        ogSiteName: 'Test Site',
+        favicon: '/favicon.ico',
       });
 
       const result = await extractMetadata(testUrl);
@@ -167,16 +162,11 @@ describe('Metadata Extractor', () => {
         data: mockHtmlWithTwitter,
       });
 
-      mockedOgs.mockResolvedValueOnce({
-        error: false,
-        result: {
-          twitterTitle: 'Twitter Title',
-          twitterDescription: 'Twitter Description',
-          twitterImage: [{ url: 'https://example.com/twitter-image.jpg' }],
-          twitterSite: '@testsite',
-        },
-        html: mockHtmlWithTwitter,
-        response: {} as any,
+      mockedParser.mockResolvedValueOnce({
+        twitterTitle: 'Twitter Title',
+        twitterDescription: 'Twitter Description',
+        twitterImage: [{ url: 'https://example.com/twitter-image.jpg' }],
+        twitterSite: '@testsite',
       });
 
       const result = await extractMetadata(testUrl);
@@ -193,13 +183,8 @@ describe('Metadata Extractor', () => {
         data: mockHtmlMinimal,
       });
 
-      mockedOgs.mockResolvedValueOnce({
-        error: false,
-        result: {
-          dcTitle: 'Minimal Page',
-        },
-        html: mockHtmlMinimal,
-        response: {} as any,
+      mockedParser.mockResolvedValueOnce({
+        dcTitle: 'Minimal Page',
       });
 
       const result = await extractMetadata(testUrl);
@@ -234,15 +219,10 @@ describe('Metadata Extractor', () => {
         );
         return { data: mockHtmlMinimal };
       });
-      mockedOgs.mockResolvedValueOnce({
-        error: false,
-        result: {
-          ogTitle: 'Redirected article',
-          ogImage: [{ url: '../assets/card.jpg' }],
-          favicon: './favicon.svg',
-        },
-        html: mockHtmlMinimal,
-        response: {} as any,
+      mockedParser.mockResolvedValueOnce({
+        ogTitle: 'Redirected article',
+        ogImage: [{ url: '../assets/card.jpg' }],
+        favicon: './favicon.svg',
       });
 
       const result = await extractMetadata(testUrl);
@@ -275,32 +255,27 @@ describe('Metadata Extractor', () => {
       await expect(extractMetadata(origin)).rejects.toMatchObject({
         type: ErrorType.VALIDATION_ERROR,
       });
-      expect(mockedOgs).not.toHaveBeenCalled();
+      expect(mockedParser).not.toHaveBeenCalled();
     });
 
     it('should ignore non-string OG text and use the next valid value', async () => {
       const testUrl = 'https://typed-metadata.example/page';
 
       mockedAxios.get.mockResolvedValueOnce({ data: mockHtmlMinimal });
-      mockedOgs.mockResolvedValueOnce({
-        error: false,
-        result: {
-          ogTitle: { value: 'unsafe title shape' },
-          twitterTitle: ['  Safe title  '],
-          ogDescription: 42,
-          twitterDescription: ['Safe\n description'],
-          ogSiteName: {},
-          applicationName: ['Safe Site'],
-          favicon: { href: '/favicon.ico' },
-          author: {},
-          dcCreator: ['Safe Author'],
-          ogArticlePublishedTime: 42,
-          articlePublishedTime: ['2026-07-14'],
-          ogLocale: {},
-          inLanguage: ['ko_KR'],
-        } as any,
-        html: mockHtmlMinimal,
-        response: {} as any,
+      mockedParser.mockResolvedValueOnce({
+        ogTitle: { value: 'unsafe title shape' },
+        twitterTitle: ['  Safe title  '],
+        ogDescription: 42,
+        twitterDescription: ['Safe\n description'],
+        ogSiteName: {},
+        applicationName: ['Safe Site'],
+        favicon: { href: '/favicon.ico' },
+        author: {},
+        dcCreator: ['Safe Author'],
+        ogArticlePublishedTime: 42,
+        articlePublishedTime: ['2026-07-14'],
+        ogLocale: {},
+        inLanguage: ['ko_KR'],
       });
 
       const result = await extractMetadata(testUrl);
@@ -320,15 +295,10 @@ describe('Metadata Extractor', () => {
       const testUrl = 'https://image-fallback.example/page';
 
       mockedAxios.get.mockResolvedValueOnce({ data: mockHtmlMinimal });
-      mockedOgs.mockResolvedValueOnce({
-        error: false,
-        result: {
-          ogTitle: 'Image fallback',
-          ogImage: [{ url: 'data:image/png;base64,unsafe' }],
-          twitterImage: [{ url: '//cdn.example/twitter-card.jpg' }],
-        },
-        html: mockHtmlMinimal,
-        response: {} as any,
+      mockedParser.mockResolvedValueOnce({
+        ogTitle: 'Image fallback',
+        ogImage: [{ url: 'data:image/png;base64,unsafe' }],
+        twitterImage: [{ url: '//cdn.example/twitter-card.jpg' }],
       });
 
       const result = await extractMetadata(testUrl);
@@ -340,16 +310,11 @@ describe('Metadata Extractor', () => {
       const testUrl = 'https://long-metadata.example';
 
       mockedAxios.get.mockResolvedValueOnce({ data: mockHtmlMinimal });
-      mockedOgs.mockResolvedValueOnce({
-        error: false,
-        result: {
-          ogTitle: `  ${'a'.repeat(9_999)}😀z  `,
-          ogDescription: 'b'.repeat(10_001),
-          ogArticlePublishedTime: 'c'.repeat(10_001),
-          ogLocale: 'd'.repeat(10_001),
-        },
-        html: mockHtmlMinimal,
-        response: {} as any,
+      mockedParser.mockResolvedValueOnce({
+        ogTitle: `  ${'a'.repeat(9_999)}😀z  `,
+        ogDescription: 'b'.repeat(10_001),
+        ogArticlePublishedTime: 'c'.repeat(10_001),
+        ogLocale: 'd'.repeat(10_001),
       });
 
       const result = await extractMetadata(testUrl);
@@ -362,25 +327,17 @@ describe('Metadata Extractor', () => {
       expect(result.locale).toBe('d'.repeat(10_000));
     });
 
-    it('should give the scraper only the parts of the page that it reads', async () => {
-      mockedAxios.get.mockResolvedValueOnce({
-        data: '<title>Title</title><table><div><img src="/a.png">text',
-      });
-      mockedOgs.mockResolvedValue({
-        error: false,
-        result: { ogTitle: 'Title', twitterTitle: 'Other title' },
-        html: '',
-        response: {} as any,
-      });
+    it('reads competing metadata in one pass', async () => {
+      const html = '<title>Title</title><meta name="twitter:title" content="Card">';
+      mockedAxios.get.mockResolvedValueOnce({ data: html });
 
-      await extractMetadata('https://reduced.example/');
-
-      const html = '<html><head><title>Title</title></head><body><img src="/a.png"></body></html>';
-      expect(mockedOgs.mock.calls).toEqual([[{ html }], [{ html, onlyGetOpenGraphInfo: true }]]);
-      mockedOgs.mockReset();
+      await expect(extractMetadata('https://reduced.example/')).resolves.toMatchObject({
+        title: 'Card',
+      });
+      expect(mockedParser).toHaveBeenCalledExactlyOnceWith(html);
     });
 
-    it('should report pages that are too complex without scraping them', async () => {
+    it('should report pages that are too complex', async () => {
       const html = Array.from({ length: 20_000 }, (_, index) => `<b a${index}>`).join('');
       mockedAxios.get.mockResolvedValueOnce({ data: html });
 
@@ -388,7 +345,6 @@ describe('Metadata Extractor', () => {
         type: ErrorType.FETCH_ERROR,
         message: 'HTML structure is too complex',
       });
-      expect(mockedOgs).not.toHaveBeenCalled();
     });
 
     it('should throw error for invalid URL', async () => {
@@ -443,12 +399,7 @@ describe('Metadata Extractor', () => {
       const testUrl = 'https://proxy-boundary.example/page';
 
       mockedAxios.get.mockResolvedValueOnce({ data: mockHtmlMinimal });
-      mockedOgs.mockResolvedValueOnce({
-        error: false,
-        result: { dcTitle: 'Proxy boundary' },
-        html: mockHtmlMinimal,
-        response: {} as any,
-      });
+      mockedParser.mockResolvedValueOnce({ dcTitle: 'Proxy boundary' });
 
       await extractMetadata(testUrl);
 
@@ -471,12 +422,7 @@ describe('Metadata Extractor', () => {
       const testUrl = 'https://redirect-boundary.example/page';
 
       mockedAxios.get.mockResolvedValueOnce({ data: mockHtmlMinimal });
-      mockedOgs.mockResolvedValueOnce({
-        error: false,
-        result: { dcTitle: 'Redirect boundary' },
-        html: mockHtmlMinimal,
-        response: {} as any,
-      });
+      mockedParser.mockResolvedValueOnce({ dcTitle: 'Redirect boundary' });
 
       await extractMetadata(testUrl, { httpsOnly: true });
 

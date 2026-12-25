@@ -9,14 +9,14 @@ import {
 } from '../../src/index';
 import { ErrorType, PreviewOptions, TemplateType } from '../../src/types';
 import axios from 'axios';
-import ogs from 'open-graph-scraper';
+import { readHtmlMetadata } from '../../src/utils/html-reduction';
 import sharp from 'sharp';
 import { metadataCache } from '../../src/utils/cache';
 import { templates } from '../../src/templates/registry';
 import { validateRequestSecurity } from '../../src/utils/enhanced-secure-agent';
 
 vi.mock('axios');
-vi.mock('open-graph-scraper');
+vi.mock('../../src/utils/html-reduction', { spy: true });
 vi.mock('sharp');
 vi.mock('../../src/utils/enhanced-secure-agent', () => ({
   getEnhancedSecureHttpAgent: vi.fn(() => undefined),
@@ -29,17 +29,17 @@ vi.mock('../../src/utils/enhanced-secure-agent', () => ({
 }));
 
 const mockedAxios = axios as vi.Mocked<typeof axios>;
-const mockedOgs = ogs as vi.MockedFunction<typeof ogs>;
+const mockedParser = vi.mocked(readHtmlMetadata);
 const mockedSharp = sharp as vi.MockedFunction<typeof sharp>;
 const mockedValidateRequestSecurity = vi.mocked(validateRequestSecurity);
 
 describe('End-to-End Integration Tests', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    // Reset axios/ogs implementations to clear leftover once-mock queues from previous tests
+    // Reset axios/parser implementations to clear leftover once-mock queues from previous tests
     // (clearAllMocks only clears call data, not once-value queues)
     mockedAxios.get.mockReset();
-    mockedOgs.mockReset();
+    mockedParser.mockReset();
     mockedValidateRequestSecurity.mockReset().mockResolvedValue({
       allowed: true,
       blockedIPs: [],
@@ -80,17 +80,12 @@ describe('End-to-End Integration Tests', () => {
       `,
     });
 
-    // Setup default OGS response
-    mockedOgs.mockResolvedValue({
-      error: false,
-      result: {
-        ogTitle: 'Test OG Title',
-        ogDescription: 'Test description',
-        ogImage: [{ url: 'https://example.com/image.jpg' }],
-        ogSiteName: 'Test Site',
-      },
-      html: '<html></html>',
-      response: {} as any,
+    // Setup default parser response
+    mockedParser.mockResolvedValue({
+      ogTitle: 'Test OG Title',
+      ogDescription: 'Test description',
+      ogImage: [{ url: 'https://example.com/image.jpg' }],
+      ogSiteName: 'Test Site',
     });
   });
 
@@ -109,7 +104,7 @@ describe('End-to-End Integration Tests', () => {
           }),
         })
       );
-      expect(mockedOgs).toHaveBeenCalled();
+      expect(mockedParser).toHaveBeenCalled();
       expect(mockedSharp).toHaveBeenCalled();
     });
 
@@ -148,7 +143,7 @@ describe('End-to-End Integration Tests', () => {
 
       // Mock metadata extraction failure
       mockedAxios.get.mockRejectedValueOnce(new Error('Network error'));
-      mockedOgs.mockRejectedValueOnce(new Error('OGS error'));
+      mockedParser.mockRejectedValueOnce(new Error('parser error'));
 
       const result = await generatePreview(url, options);
 
@@ -159,14 +154,9 @@ describe('End-to-End Integration Tests', () => {
       const url = 'https://example.com';
 
       // Mock successful metadata extraction
-      mockedOgs.mockResolvedValueOnce({
-        error: false,
-        result: {
-          ogTitle: 'Test Title',
-          ogImage: [{ url: 'https://example.com/broken-image.jpg' }],
-        },
-        html: '<html></html>',
-        response: {} as any,
+      mockedParser.mockResolvedValueOnce({
+        ogTitle: 'Test Title',
+        ogImage: [{ url: 'https://example.com/broken-image.jpg' }],
       });
 
       // Mock image fetch failure
@@ -253,17 +243,12 @@ describe('End-to-End Integration Tests', () => {
       const url = 'https://example.com';
 
       // Mock long content metadata for all template iterations
-      mockedOgs.mockResolvedValue({
-        error: false,
-        result: {
-          ogTitle:
-            'This is an extremely long title that should be properly handled by all template types with appropriate wrapping and truncation',
-          ogDescription:
-            "This is a very long description that contains a lot of text and should be properly wrapped and truncated according to each template's specific design requirements and text handling capabilities",
-          ogSiteName: 'Very Long Site Name That Might Need Truncation',
-        },
-        html: '<html></html>',
-        response: {} as any,
+      mockedParser.mockResolvedValue({
+        ogTitle:
+          'This is an extremely long title that should be properly handled by all template types with appropriate wrapping and truncation',
+        ogDescription:
+          "This is a very long description that contains a lot of text and should be properly wrapped and truncated according to each template's specific design requirements and text handling capabilities",
+        ogSiteName: 'Very Long Site Name That Might Need Truncation',
       });
 
       const templates: TemplateType[] = ['modern', 'classic', 'minimal', 'article'];
@@ -528,7 +513,7 @@ describe('End-to-End Integration Tests', () => {
       async (strategy) => {
         const url = `https://${strategy}-fallback-contract.example/post`;
         mockedAxios.get.mockRejectedValueOnce(new Error('Network error'));
-        mockedOgs.mockRejectedValueOnce(new Error('OGS error'));
+        mockedParser.mockRejectedValueOnce(new Error('parser error'));
 
         const first = await generatePreviewWithDetails(url, {
           cache: true,
@@ -680,7 +665,7 @@ describe('End-to-End Integration Tests', () => {
       );
 
       expect(result).toBeInstanceOf(Buffer);
-      expect(mockedOgs).not.toHaveBeenCalled();
+      expect(mockedParser).not.toHaveBeenCalled();
       expect(mockedAxios.get).not.toHaveBeenCalled();
       expect(mockedSharp).toHaveBeenCalled();
     });
@@ -716,7 +701,7 @@ describe('End-to-End Integration Tests', () => {
         template: 'classic',
         cached: false,
       });
-      expect(mockedOgs).not.toHaveBeenCalled();
+      expect(mockedParser).not.toHaveBeenCalled();
     });
 
     it('should preserve ports and internal www labels in direct metadata defaults', async () => {
@@ -755,7 +740,7 @@ describe('End-to-End Integration Tests', () => {
       });
 
       expect(result).toBeInstanceOf(Buffer);
-      expect(mockedOgs).not.toHaveBeenCalled();
+      expect(mockedParser).not.toHaveBeenCalled();
       expect(mockedAxios.get).toHaveBeenCalledTimes(1);
       expect(mockedAxios.get).toHaveBeenCalledWith(
         'https://cdn.example.com/covers/with-cover.png',
@@ -824,7 +809,7 @@ describe('End-to-End Integration Tests', () => {
 
       const second = await generatePreviewWithDetails(url, { cache: false });
       expect(second.metadata.title).toBe('Test OG Title');
-      expect(mockedOgs).toHaveBeenCalledOnce();
+      expect(mockedParser).toHaveBeenCalledOnce();
     });
 
     it('should accept direct metadata text at the 10,000 character boundary', async () => {
@@ -904,7 +889,7 @@ describe('End-to-End Integration Tests', () => {
 
       // Mock all external services to fail
       mockedAxios.get.mockRejectedValue(new Error('Network failure'));
-      mockedOgs.mockRejectedValue(new Error('OGS failure'));
+      mockedParser.mockRejectedValue(new Error('parser failure'));
 
       await expect(generatePreview(url)).rejects.toThrow();
     });

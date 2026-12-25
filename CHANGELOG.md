@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Breaking changes
+
+- Require Node.js 22.19.0 or later on the 22.x line. Node.js 24 and newer remain supported.
+
+### Security
+
+- Read metadata directly with parse5 to remove the vulnerable domutils dependency brought in by open-graph-scraper and Cheerio.
+
 ## 0.6.2
 
 ### Fixes

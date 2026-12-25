@@ -14,7 +14,7 @@ const EXPECTED_EXPORTS = {
   },
 };
 const EXPECTED_FILES = ['README.md', 'dist'];
-const EXPECTED_ENGINES = { node: '^22.13.0 || >=24.0.0' };
+const EXPECTED_ENGINES = { node: '^22.19.0 || >=24.0.0' };
 const EXPECTED_PUBLISH_CONFIG = { access: 'public' };
 const STABLE_SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 

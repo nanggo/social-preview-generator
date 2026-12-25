@@ -7,11 +7,11 @@ import { vi } from 'vitest';
 import { generatePreview, getCacheStats, clearAllCaches } from '../../src/index';
 import { PreviewOptions } from '../../src/types';
 import axios from 'axios';
-import ogs from 'open-graph-scraper';
+import { readHtmlMetadata } from '../../src/utils/html-reduction';
 import sharp from 'sharp';
 
 vi.mock('axios');
-vi.mock('open-graph-scraper');
+vi.mock('../../src/utils/html-reduction', { spy: true });
 vi.mock('sharp');
 vi.mock('../../src/utils/enhanced-secure-agent', () => ({
   getEnhancedSecureHttpAgent: vi.fn(() => undefined),
@@ -24,7 +24,7 @@ vi.mock('../../src/utils/enhanced-secure-agent', () => ({
 }));
 
 const mockedAxios = axios as vi.Mocked<typeof axios>;
-const mockedOgs = ogs as vi.MockedFunction<typeof ogs>;
+const mockedParser = vi.mocked(readHtmlMetadata);
 const mockedSharp = sharp as vi.MockedFunction<typeof sharp>;
 
 describe('Sharp Caching Performance Tests', () => {
@@ -62,16 +62,11 @@ describe('Sharp Caching Performance Tests', () => {
       `,
     });
 
-    // Setup default OGS response
-    mockedOgs.mockResolvedValue({
-      error: false,
-      result: {
-        ogTitle: 'Test OG Title',
-        ogDescription: 'Test description for performance testing with caching system',
-        ogSiteName: 'Test Site',
-      },
-      html: '<html></html>',
-      response: {} as any,
+    // Setup default parser response
+    mockedParser.mockResolvedValue({
+      ogTitle: 'Test OG Title',
+      ogDescription: 'Test description for performance testing with caching system',
+      ogSiteName: 'Test Site',
     });
   });
 

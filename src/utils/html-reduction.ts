@@ -1,25 +1,12 @@
-/**
- * Reduces a fetched page to the elements that metadata is read from.
- *
- * open-graph-scraper builds and searches a full DOM, and for some markup its time and memory grow far
- * faster than the page, so a page under the download limit could block the process for minutes. The
- * parse5 version it uses also depends on the installation, and versions disagree on malformed markup,
- * so measuring a page first does not tell what the scraper will build. It therefore only gets a flat,
- * well-formed page written here, which every version reads the same way.
- */
-
 import type { DefaultTreeAdapterTypes, Token } from 'parse5';
 import { MAX_TEXT_LENGTH } from '../constants/security';
 import { ErrorType, PreviewGeneratorError } from '../types';
 
 type Node = DefaultTreeAdapterTypes.Node;
-type Element = DefaultTreeAdapterTypes.Element;
+type TextField = 'title' | 'post' | 'entry' | 'heading' | 'link' | 'description';
 
-/** An element to write with the text from `start` to `end` in it. */
 interface TextElement {
-  startTag: string;
-  endTag: string;
-  isHeading: boolean;
+  fields: TextField[];
   start: number;
   end: number;
 }
@@ -35,7 +22,7 @@ const FORMATTING_TAGS = new Set(
 );
 /** Sum over all formatting tags of how many with attributes were open around them. */
 const MAX_FORMATTING_DEPTH = 100_000_000;
-/** The first valid image is used, and the scraper takes much longer for each one it has to check. */
+/** Bound the number of fallback image URLs checked. */
 const MAX_IMAGES = 5_000;
 /** Titles and descriptions are joined and then cut, so real pages do not need more. */
 const MAX_TEXT_ELEMENTS = 5_000;
@@ -43,16 +30,54 @@ const MAX_TEXT_ELEMENTS = 5_000;
 const MAX_ELEMENT_TEXT_LENGTH = 5 * MAX_TEXT_LENGTH;
 /** Nested titles repeat the text inside them. */
 const MAX_TOTAL_TEXT_LENGTH = 10 * MAX_ELEMENT_TEXT_LENGTH;
-/** Longer than every name the scraper knows. */
-const MAX_NAME_LENGTH = 100;
-const NAME_ATTRIBUTES = new Set(['property', 'name', 'itemprop']);
 
-/**
- * Write a page that open-graph-scraper reads the same metadata from, except that whitespace is
- * collapsed. Throws a FETCH_ERROR for a page that would take too long to parse.
- */
-export async function reduceHtml(html: string): Promise<string> {
-  if (!html) return html; // The scraper rejects an empty page
+const META_FIELDS = new Map([
+  ['og:title', 'ogTitle'],
+  ['og:description', 'ogDescription'],
+  ['og:site_name', 'ogSiteName'],
+  ['og:locale', 'ogLocale'],
+  ['og:article:published_time', 'ogArticlePublishedTime'],
+  ['twitter:title', 'twitterTitle'],
+  ['twitter:description', 'twitterDescription'],
+  ['twitter:creator', 'twitterCreator'],
+  ['twitter:site', 'twitterSite'],
+  ['article:author', 'articleAuthor'],
+  ['article:published_time', 'articlePublishedTime'],
+  ['published_time', 'publishedTime'],
+  ['author', 'author'],
+  ['dc.title', 'dcTitle'],
+  ['dc.description', 'dcDescription'],
+  ['dc.creator', 'dcCreator'],
+  ['dc.date', 'dcDate'],
+]);
+const IMAGE_FIELDS = new Set([
+  'og:image:secure_url',
+  'og:image',
+  'og:image:url',
+  'og:image:width',
+  'og:image:height',
+  'twitter:image',
+  'twitter:image:src',
+  'twitter:image:width',
+  'twitter:image:height',
+]);
+const ICON_KEYS = [
+  'shortcut icon',
+  'icon',
+  'mask-icon',
+  'apple-touch-icon',
+  'image/png',
+  'image/ico',
+  'image/x-icon',
+];
+
+function attribute(attrs: Token.Attribute[], key: string): string {
+  return attrs.find((attr) => attr.name === key)?.value ?? '';
+}
+
+/** Read only the metadata used by the renderer, keeping HTML fallbacks separate from declared tags. */
+export async function readHtmlMetadata(html: string): Promise<Record<string, unknown>> {
+  if (!html) throw new Error('Empty HTML response');
 
   const { defaultTreeAdapter, parse } = await import('parse5');
   const { isElementNode, isTextNode } = defaultTreeAdapter;
@@ -79,34 +104,27 @@ export async function reduceHtml(html: string): Promise<string> {
     },
   });
 
-  let lang = '';
-  let text = '';
+  const fields: Record<string, string | undefined> = {};
+  const images = new Map<string, string[]>();
+  const icons = new Map<string, string>();
+  let metaTitle: string | undefined;
+  let metaDescription: string | undefined;
+  let itemDescription: string | undefined;
+  let language: string | undefined;
+  let itemLanguage: string | undefined;
+  let appIcon: string | undefined;
   let imageCount = 0;
-  let textElementCount = 0;
+  let text = '';
   let openHeadings = 0;
-  const head: Array<string | TextElement> = [];
-  const body: Array<string | TextElement> = [];
-  const titleTags = new Map<Token.Attribute[], string>();
-
-  // Nodes still to visit, last one first. A text element among them ends when its turn comes.
+  const ranges: TextElement[] = [];
+  const textFields = new WeakMap<Token.Attribute[], TextField[]>();
   const pending: Array<Node | TextElement> = [document];
-  const addText = (
-    target: typeof head,
-    startTag: string,
-    endTag: string,
-    isHeading = false
-  ): void => {
-    if (++textElementCount > MAX_TEXT_ELEMENTS) return;
-    const element = { startTag, endTag, isHeading, start: text.length, end: text.length };
-    if (isHeading) openHeadings++;
-    target.push(element);
-    pending.push(element);
-  };
 
+  // Record offsets on entry and exit. Slicing here for every ancestor would be quadratic.
   for (let node = pending.pop(); node; node = pending.pop()) {
-    if ('startTag' in node) {
+    if ('fields' in node) {
       node.end = text.length;
-      if (node.isHeading) openHeadings--;
+      if (node.fields.includes('heading')) openHeadings--;
       continue;
     }
     if (isTextNode(node)) {
@@ -115,30 +133,58 @@ export async function reduceHtml(html: string): Promise<string> {
     }
     if (isElementNode(node)) {
       const { tagName, attrs, parentNode } = node;
-
+      const attr = (key: string) => attribute(attrs, key);
       if (parentNode === document) {
-        lang = writeAttributes(attrs, ['lang']);
+        language = attr('lang');
       } else if (tagName === 'meta') {
-        const attributes = ['property', 'name', 'itemprop', 'content', 'value'];
-        const meta = `<meta${writeAttributes(attrs, attributes)}>`;
-        // Some are only read directly in the head, but the order matters for all
-        head.push(parentNode?.nodeName === 'head' ? meta : `<template>${meta}</template>`);
+        const property = attr('property');
+        const name = attr('name');
+        const key = (property || name).toLowerCase();
+        const content = attr('content');
+        const value = content || attr('value');
+        const field = META_FIELDS.get(key);
+        if (field) fields[field] = value;
+        if (IMAGE_FIELDS.has(key)) {
+          const values = images.get(key) ?? [];
+          if (values.length < 10) values.push(value);
+          images.set(key, values);
+        }
+        if (parentNode?.nodeName === 'head') {
+          if (name.toLowerCase() === 'title') metaTitle ??= content;
+          if (name.toLowerCase() === 'description') metaDescription ??= content;
+          if (attr('itemprop') === 'description') itemDescription ??= content;
+          if (attr('itemprop') === 'inLanguage') itemLanguage ??= content;
+          if (property.includes('appIcon')) appIcon ??= content;
+        }
       } else if (tagName === 'link') {
-        head.push(`<link${writeAttributes(attrs, ['rel', 'type', 'href'])}>`);
-      } else if (tagName === 'img' && ++imageCount <= MAX_IMAGES) {
-        body.push(`<img${writeAttributes(attrs, ['src'])}>`);
-      } else if (tagName === 'title') {
-        addText(head, '<title>', '</title>');
-      } else if (tagName === 'a' && openHeadings > 0) {
-        addText(body, '<h1 class="title"><a>', '</a></h1>');
+        const rel = attr('rel').toLowerCase();
+        const type = attr('type').toLowerCase();
+        for (const key of ICON_KEYS) {
+          if (key === (key.includes('/') ? type : rel) && !icons.has(key))
+            icons.set(key, attr('href'));
+        }
+      } else if (tagName === 'img' && !fields.htmlImage && ++imageCount <= MAX_IMAGES) {
+        const src = attr('src');
+        if (isFallbackImage(src)) fields.htmlImage = src;
       }
 
-      if (attrs.length > 0) {
-        // Copies of a formatting element share its attributes, so long ones are searched once
-        const titleTag = titleTags.get(attrs) ?? writeTitleTag(node);
-        titleTags.set(attrs, titleTag);
-        const isHeading = titleTag.startsWith('<h1');
-        if (titleTag) addText(body, titleTag, isHeading ? '</h1>' : '</div>', isHeading);
+      if (
+        ranges.length < MAX_TEXT_ELEMENTS &&
+        (attrs.length || tagName === 'title' || tagName === 'a')
+      ) {
+        // Reopened formatting elements share their attributes, including potentially huge classes.
+        let targets = textFields.get(attrs);
+        if (!targets) {
+          targets = classifyText(tagName, attrs);
+          textFields.set(attrs, targets);
+        }
+        if (tagName === 'a' && openHeadings) targets = [...targets, 'link'];
+        if (targets.length) {
+          const range = { fields: targets, start: text.length, end: text.length };
+          if (targets.includes('heading')) openHeadings++;
+          pending.push(range);
+          ranges.push(range);
+        }
       }
     }
     if ('content' in node) pending.push(node.content);
@@ -149,54 +195,85 @@ export async function reduceHtml(html: string): Promise<string> {
     }
   }
 
-  let remainingLength = MAX_TOTAL_TEXT_LENGTH;
-  const write = (part: string | TextElement): string => {
-    if (typeof part === 'string') return part;
-    const length = Math.min(part.end - part.start, MAX_ELEMENT_TEXT_LENGTH, remainingLength);
-    const content = text.slice(part.start, part.start + length);
-    remainingLength -= length;
-    return part.startTag + escapeHtml(content) + part.endTag;
+  const parts: Record<TextField, string[]> = {
+    title: [],
+    post: [],
+    entry: [],
+    heading: [],
+    link: [],
+    description: [],
   };
-  const headHtml = head.map(write).join('').replaceAll('</template><template>', '');
-  return `<html${lang}><head>${headHtml}</head><body>${body.map(write).join('')}</body></html>`;
+  let remaining = MAX_TOTAL_TEXT_LENGTH;
+  for (const range of ranges) {
+    const length = Math.min(range.end - range.start, MAX_ELEMENT_TEXT_LENGTH, remaining);
+    remaining -= length;
+    const value = text.slice(range.start, range.start + length);
+    for (const field of range.fields) parts[field].push(value);
+    if (!remaining) break;
+  }
+
+  fields.htmlTitle =
+    parts.title[0] ||
+    metaTitle ||
+    parts.post.join('') ||
+    parts.entry.join('') ||
+    parts.link.join('') ||
+    parts.heading.join('') ||
+    undefined;
+  fields.htmlDescription =
+    metaDescription || itemDescription || parts.description.join('') || undefined;
+  fields.ogLocale ||= language || itemLanguage || undefined;
+  fields.favicon = ICON_KEYS.map((key) => icons.get(key)).find(Boolean) || appIcon;
+  fields.ogImage = preferredImage(images, 'og:image', [
+    'og:image:secure_url',
+    'og:image',
+    'og:image:url',
+  ]);
+  fields.twitterImage = preferredImage(images, 'twitter:image', [
+    'twitter:image',
+    'twitter:image:src',
+  ]);
+  return fields;
 }
 
 /** The parser keeps track of only three open formatting tags that have no attributes to tell them apart. */
-function isDistinctFormatting({ tagName, attrs }: Element): boolean {
+function isDistinctFormatting({ tagName, attrs }: DefaultTreeAdapterTypes.Element): boolean {
   return attrs.length > 0 && FORMATTING_TAGS.has(tagName);
 }
 
-/** The start tag for an element that the scraper reads a title or description from, or an empty string. */
-function writeTitleTag({ tagName, attrs }: Element): string {
-  const className = attrs.find(({ name }) => name === 'class')?.value ?? '';
-  const classes: string[] = className
-    .split(/\s+/)
-    .filter((name) => name === 'post-title' || name === 'entry-title');
-  const isHeading = tagName === 'h1' && /title/i.test(className);
-  const isDescription = attrs.some(({ name, value }) => name === 'id' && value === 'description');
-  if (classes.length === 0 && !isHeading && !isDescription) return '';
-
-  if (isHeading) classes.push('title');
-  const id = isDescription ? ' id="description"' : '';
-  return `<${isHeading ? 'h1' : 'div'} class="${classes.join(' ')}"${id}>`;
+function classifyText(tag: string, attrs: Token.Attribute[]): TextField[] {
+  const fields: TextField[] = [];
+  if (tag === 'title') fields.push('title');
+  const classes = attribute(attrs, 'class');
+  if (/(?:^|\s)post-title(?:\s|$)/.test(classes)) fields.push('post');
+  if (/(?:^|\s)entry-title(?:\s|$)/.test(classes)) fields.push('entry');
+  if (tag === 'h1' && /title/i.test(classes)) fields.push('heading');
+  if (attribute(attrs, 'id') === 'description') fields.push('description');
+  return fields;
 }
 
-function writeAttributes(attributes: Token.Attribute[], names: string[]): string {
-  return attributes
-    .filter(({ name }) => names.includes(name))
-    .map(({ name, value }) => {
-      const written = NAME_ATTRIBUTES.has(name) ? shortenName(value) : value;
-      return ` ${name}="${escapeHtml(written).replace(/"/g, '&#34;')}"`;
-    })
-    .join('');
+function isFallbackImage(src: string): boolean {
+  if (!/^https?:\/\//i.test(src) || !URL.canParse(src)) return false;
+  return /\.(apng|bmp|gif|ico|cur|jpg|jpeg|jfif|pjpeg|pjp|png|svg|tif|tiff|webp)$/.test(
+    src.split('?', 1)[0]
+  );
 }
 
-/** The scraper compares each name with all it knows, ignoring case, which is slow for some characters. */
-function shortenName(name: string): string {
-  return name.slice(0, MAX_NAME_LENGTH).replace(/[^ -~]/g, '?');
-}
-
-/** Leaves an ampersand that cannot start a character reference, so that long runs do not grow. */
-function escapeHtml(value: string): string {
-  return value.replace(/&(?=[#a-z\d])/gi, '&amp;').replace(/</g, '&lt;');
+/** Preserve media selection: prefer GIFs, then the largest declared dimension, then page order. */
+function preferredImage(
+  images: Map<string, string[]>,
+  prefix: string,
+  keys: string[]
+): string | undefined {
+  const urls = keys.map((key) => images.get(key)).find(Boolean);
+  const widths = images.get(prefix + ':width');
+  const heights = images.get(prefix + ':height');
+  return urls
+    ?.map((url, index) => ({
+      url,
+      gif: Number(/\.gif$/i.test(url)),
+      size: Math.max(Number(widths?.[index]) || 0, Number(heights?.[index]) || 0),
+    }))
+    .filter((image) => image.url)
+    .sort((a, b) => b.gif - a.gif || b.size - a.size)[0]?.url;
 }
