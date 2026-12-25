@@ -10,7 +10,7 @@ import {
   resolveRequestFonts,
   setupFonts,
 } from '../../src/core/font-setup';
-import { generateImage } from '../../src/core/image-generator';
+import { createFallbackImage } from '../../src/core/image-generator';
 import { generateDefaultOverlay } from '../../src/core/overlay-generator';
 import { buildFontStack, SYSTEM_FONT_STACK } from '../../src/constants/fonts';
 import {
@@ -120,15 +120,10 @@ describe('font stacks', () => {
   });
 
   it('should apply configured families to the fallback overlay', async () => {
-    const template: TemplateConfig = {
-      name: 'fallback',
-      layout: { padding: 40 },
-      typography: { title: { fontSize: 40 } },
-    };
     const svgCache = await import('../../src/utils/sharp-cache');
     const cacheSVG = vi.spyOn(svgCache.svgCache, 'cacheSVG');
 
-    await generateImage(metadata, template, {
+    await createFallbackImage(metadata.url, {
       width: 320,
       height: 200,
       fonts: [{ family: 'Brand Sans' }],
@@ -521,7 +516,11 @@ describe('setupFonts', () => {
         )
       ).rejects.toBeInstanceOf(PreviewGeneratorError);
       await expect(
-        generateImage({ ...metadata, title: 'Title\uFFFF' }, template, { width: 320, height: 200 })
+        createFallbackImage(metadata.url, {
+          width: 320,
+          height: 200,
+          fallback: { text: 'Title\uFFFF' },
+        })
       ).rejects.toBeInstanceOf(PreviewGeneratorError);
       // Rejected by asynchronous security checks, after input validation passed.
       await expect(generatePreview('http://127.0.0.1/')).rejects.toBeInstanceOf(
@@ -550,6 +549,11 @@ describe('setupFonts', () => {
       await setupFonts([regular]);
 
       expect(() => beginFontAwareRender(staleOptions)).toThrow('completed while this preview');
+      await expectSetupError(
+        createFallbackImage(metadata.url, staleOptions),
+        ErrorType.IMAGE_ERROR,
+        'completed while this preview'
+      );
       expect(resolveRequestFonts({}).fonts).toEqual([{ family: DEFAULT_SETUP_FONT_FAMILY }]);
       expect(() => beginFontAwareRender(resolveRequestFonts({}))).not.toThrow();
     });

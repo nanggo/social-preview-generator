@@ -3,30 +3,33 @@
  * Handles image processing and generation using Sharp
  */
 
-import type { Sharp } from 'sharp';
-import { createSecureSharpInstance, secureResize, withSecureSharp } from '../utils/image-security';
 import {
   ExtractedMetadata,
   PreviewOptions,
+  SanitizedOptions,
   TemplateConfig,
   ErrorType,
   PreviewGeneratorError,
 } from '../types';
 import { escapeXml, wrapText } from '../utils';
-import { createCachedCanvas } from '../utils/sharp-cache';
 import { SYSTEM_FONT_STACK, buildFontStack } from '../constants/fonts';
-import { fetchImage } from './metadata-extractor';
 import { beginFontAwareRender } from './font-setup';
-import { renderOverlaySvg } from './overlay-generator';
+import { generateDefaultOverlay, renderOverlaySvg } from './overlay-generator';
+import {
+  prepareImageForTemplate,
+  processImageForTemplate,
+  type PreparedTemplateImage,
+  type ProcessedTemplateImage,
+} from './template-image-processing';
 import { createTextShadowFilter } from '../templates/shared';
 import {
-  createTransparentCanvas,
   normalizeMetadataForRendering,
   stripLeadingWww,
   validateColor,
-  validateTemplateConfig,
 } from '../utils/validators';
 import { withPreparedRenderSlot, withRenderSlot } from '../utils/render-limiter';
+import { isSharpProcessingTimeout } from '../utils/sharp-timeout';
+import { createSafeErrorDetails } from '../utils/network-diagnostics';
 
 /**
  * Default dimensions for social media preview images
@@ -42,230 +45,227 @@ export interface FallbackImageResult {
   template: 'fallback';
 }
 
-/**
- * Generate image buffer from metadata and template
- */
-export async function generateImage(
-  metadata: ExtractedMetadata,
+interface RenderedImage {
+  buffer: Buffer;
+  effectiveMetadata: ExtractedMetadata;
+}
+
+async function createOverlayBuffer(
+  effectiveMetadata: ExtractedMetadata,
   template: TemplateConfig,
-  options: PreviewOptions = {}
+  width: number,
+  height: number,
+  sanitizedOptions: SanitizedOptions
 ): Promise<Buffer> {
-  const normalizedMetadata = normalizeMetadataForRendering(metadata, 'custom');
-  const validatedTemplate = validateTemplateConfig(template);
-  const width = options.width || DEFAULT_DIMENSIONS.width;
-  const height = options.height || DEFAULT_DIMENSIONS.height;
-  const quality = options.quality || 90;
-
-  const renderPreparedImage = async (imageBuffer?: Buffer): Promise<Buffer> => {
+  if (template.overlayGenerator) {
+    let overlaySvg: string;
     try {
-      if (imageBuffer) {
-        // A background image can itself contain text (SVG).
-        beginFontAwareRender(options);
-      }
-
-      // Create base image or use existing image
-      let baseImage: Sharp;
-
-      if (imageBuffer) {
-        // Use existing image as background
-        baseImage = await processBackgroundImage(imageBuffer, width, height, validatedTemplate);
-      } else {
-        // Create blank canvas with gradient background or transparent canvas based on template settings
-        if (validatedTemplate.imageProcessing?.requiresTransparentCanvas) {
-          baseImage = createTransparentCanvas(width, height);
-        } else {
-          baseImage = await createBlankCanvas(width, height, options);
-        }
-      }
-
-      // Generate text overlay SVG
-      const overlayBuffer = await generateTextOverlay(
-        normalizedMetadata,
-        validatedTemplate,
+      const overlayResult: unknown = template.overlayGenerator(
+        effectiveMetadata,
         width,
         height,
-        options
+        sanitizedOptions,
+        template
+      );
+      const resultType = typeof overlayResult;
+      if (
+        (resultType === 'object' && overlayResult !== null) ||
+        resultType === 'function'
+      ) {
+        const then = (overlayResult as { then?: unknown }).then;
+        if (typeof then === 'function') {
+          // The public callback contract is synchronous. Consume rejected
+          // thenables immediately so a JavaScript caller cannot turn invalid
+          // callback output into an unhandled rejection containing secrets.
+          void Promise.resolve(overlayResult).catch(() => undefined);
+          throw new Error('Asynchronous overlay generators are not supported');
+        }
+      }
+      overlaySvg = overlayResult as string;
+    } catch {
+      // Caller callbacks are trusted code, but their exceptions may contain
+      // secrets or attacker-derived metadata. Do not preserve any fields.
+      throw new PreviewGeneratorError(
+        ErrorType.IMAGE_ERROR,
+        'Failed to generate image with template'
+      );
+    }
+    // Materialize custom SVG overlays before entering the background-image
+    // retry path. Otherwise Sharp can defer an SVG parse error until the final
+    // composite and incorrectly classify it as a failed background image.
+    return renderOverlaySvg(overlaySvg, sanitizedOptions);
+  }
+
+  return generateDefaultOverlay(effectiveMetadata, template, width, height, sanitizedOptions);
+}
+
+function renderProcessedImage(
+  processedImage: ProcessedTemplateImage,
+  overlayBuffer: Buffer,
+  quality: number
+): Promise<Buffer> {
+  return processedImage.baseImage
+    .composite([
+      {
+        input: overlayBuffer,
+        top: 0,
+        left: 0,
+      },
+    ])
+    .jpeg({
+      quality,
+      progressive: true,
+      mozjpeg: true,
+    })
+    .toBuffer();
+}
+
+/**
+ * Internal image generation with pre-validated options (skips redundant validation)
+ */
+export async function renderImage(
+  metadata: ExtractedMetadata,
+  template: TemplateConfig,
+  sanitizedOptions: SanitizedOptions
+): Promise<RenderedImage> {
+  const width = sanitizedOptions.width || DEFAULT_DIMENSIONS.width;
+  const height = sanitizedOptions.height || DEFAULT_DIMENSIONS.height;
+  const quality = sanitizedOptions.quality || 90;
+
+  const renderPreparedImage = async (
+    preparedImage: PreparedTemplateImage
+  ): Promise<RenderedImage> => {
+    try {
+      if (preparedImage.imageBuffer) {
+        // A background image can itself contain text (SVG).
+        beginFontAwareRender(sanitizedOptions);
+      }
+
+      let processedImage = await processImageForTemplate(
+        preparedImage,
+        template,
+        width,
+        height,
+        sanitizedOptions
+      );
+      let overlayBuffer = await createOverlayBuffer(
+        processedImage.effectiveMetadata,
+        template,
+        width,
+        height,
+        sanitizedOptions
       );
 
-      // Composite text overlay on base image
-      const finalImage = await baseImage
-        .composite([
-          {
-            input: overlayBuffer,
-            top: 0,
-            left: 0,
-          },
-        ])
-        .jpeg({
-          quality,
-          progressive: true,
-          mozjpeg: true
-        })
-        .toBuffer();
+      let finalImage: Buffer;
+      try {
+        finalImage = await renderProcessedImage(processedImage, overlayBuffer, quality);
+      } catch (processingError) {
+        if (!processedImage.usedBackgroundImage || isSharpProcessingTimeout(processingError)) {
+          throw processingError;
+        }
 
-      return finalImage;
+        // Sharp evaluates image pipelines lazily, so decoding/resizing can fail
+        // only while producing the final buffer. Retry once with the same
+        // metadata minus the failed background image. Native Sharp timeouts are
+        // never retried because doing so doubles work after resource exhaustion.
+        processedImage = await processImageForTemplate(
+          {
+            effectiveMetadata: { ...processedImage.effectiveMetadata, image: undefined },
+          },
+          template,
+          width,
+          height,
+          sanitizedOptions
+        );
+        overlayBuffer = await createOverlayBuffer(
+          processedImage.effectiveMetadata,
+          template,
+          width,
+          height,
+          sanitizedOptions
+        );
+        finalImage = await renderProcessedImage(processedImage, overlayBuffer, quality);
+      }
+
+      return {
+        buffer: finalImage,
+        effectiveMetadata: processedImage.effectiveMetadata,
+      };
     } catch (error) {
       if (error instanceof PreviewGeneratorError) {
         throw error;
       }
-      throw new PreviewGeneratorError(ErrorType.IMAGE_ERROR, 'Failed to generate image', error);
+      throw new PreviewGeneratorError(
+        ErrorType.IMAGE_ERROR,
+        'Failed to generate image with template',
+        createSafeErrorDetails(error)
+      );
     }
   };
 
-  const imageUrl = normalizedMetadata.image;
-  if (imageUrl) {
+  if (template.layout.imagePosition !== 'none' && metadata.image) {
     return withPreparedRenderSlot(
-      () => fetchImage(imageUrl),
+      () => prepareImageForTemplate(metadata, template, sanitizedOptions),
       renderPreparedImage
     );
   }
 
-  return withRenderSlot(() => renderPreparedImage());
+  const preparedImage = await prepareImageForTemplate(metadata, template, sanitizedOptions);
+  return withRenderSlot(() => renderPreparedImage(preparedImage));
 }
 
-/**
- * Process background image to fit dimensions with template-specific processing
- */
-async function processBackgroundImage(
-  imageBuffer: Buffer,
-  width: number,
-  height: number,
-  template: TemplateConfig
-): Promise<Sharp> {
-  try {
-    return await withSecureSharp(imageBuffer, async (image) => {
-      // Apply template-specific image processing settings
-      const imageProcessing = template.imageProcessing || {};
-
-      // Use secure resize function
-      let processedImage = secureResize(image, width, height, {
-        fit: 'cover',
-        position: 'center',
-      });
-
-      // Apply template-specific blur if specified
-      const blurRadius = imageProcessing.blur ?? template.effects?.blur?.radius ?? 2;
-      if (blurRadius > 0) {
-        processedImage = processedImage.blur(blurRadius);
-      }
-
-      const contrast = imageProcessing.contrast ?? 1;
-      if (contrast !== 1) {
-        processedImage = processedImage.pipelineColourspace('srgb')
-          .linear(contrast, 128 * (1 - contrast));
-      }
-
-      // Apply template-specific brightness and saturation together for efficiency
-      const brightness = imageProcessing.brightness !== undefined ? imageProcessing.brightness : 0.7;
-
-      const saturation = imageProcessing.saturation;
-
-      // Apply modulation only once with all necessary changes
-      if (brightness !== 1 || saturation !== undefined) {
-        const modulateOptions: { brightness?: number; saturation?: number } = {};
-
-        if (brightness !== 1) {
-          modulateOptions.brightness = brightness;
-        }
-
-        if (saturation !== undefined) {
-          modulateOptions.saturation = saturation;
-        }
-
-        processedImage = processedImage.modulate(modulateOptions);
-      }
-
-      // Keep Sharp's post-composite linear operation off the later text overlay.
-      return contrast !== 1
-        ? createSecureSharpInstance(await processedImage.png().toBuffer())
-        : processedImage;
-    });
-  } catch (error) {
-    throw new PreviewGeneratorError(
-      ErrorType.IMAGE_ERROR,
-      'Failed to process background image',
-      error
-    );
-  }
-}
+const fallbackTemplate = {
+  name: 'fallback',
+  layout: {
+    padding: 60,
+  },
+  typography: {
+    title: {
+      fontSize: 42,
+      lineHeight: 1.3,
+      maxLines: 2,
+    },
+    description: {
+      fontSize: 22,
+      lineHeight: 1.4,
+      maxLines: 1,
+    },
+  },
+  overlayGenerator: generateFallbackOverlay,
+} satisfies TemplateConfig;
 
 /**
- * Create blank canvas with gradient background
- * Uses caching for better performance with repeated requests
+ * Generate fallback template SVG overlay
  */
-export async function createBlankCanvas(
-  width: number,
-  height: number,
-  options: PreviewOptions
-): Promise<Sharp> {
-  // Validate colors before using them in SVG
-  const backgroundColor = validateColor(options.colors?.background || '#1a1a2e');
-  const accentColor = validateColor(options.colors?.accent || '#16213e');
-
-  // Use cached canvas creation for performance
-  return createCachedCanvas(width, height, {
-    colors: {
-      background: backgroundColor,
-      accent: accentColor
-    }
-  });
-}
-
-/**
- * Generate text overlay SVG
- */
-async function generateTextOverlay(
+function generateFallbackOverlay(
   metadata: ExtractedMetadata,
-  template: TemplateConfig,
   width: number,
   height: number,
-  options: PreviewOptions
-): Promise<Buffer> {
+  options: SanitizedOptions
+): string {
   const sansFontStack = buildFontStack(options.fonts, SYSTEM_FONT_STACK);
-  const padding = template.layout.padding || 60;
+  const { padding } = fallbackTemplate.layout;
   const textColor = validateColor(options.colors?.text || '#ffffff');
 
-  // Calculate text dimensions
-  const maxTitleWidth = width - padding * 2;
-  const maxDescWidth = width - padding * 2;
-
   // Typography settings
-  const titleFontSize = template.typography.title.fontSize || 48;
-  const titleLineHeight = template.typography.title.lineHeight || 1.2;
-  const descFontSize = template.typography.description?.fontSize || 24;
-  const descLineHeight = template.typography.description?.lineHeight || 1.4;
-  const siteNameFontSize = template.typography.siteName?.fontSize || 20;
+  const { title, description } = fallbackTemplate.typography;
+  const { fontSize: titleFontSize, lineHeight: titleLineHeight } = title;
+  const { fontSize: descFontSize, lineHeight: descLineHeight } = description;
 
   // Truncate and wrap text
-  const titleLines = wrapText(
-    metadata.title,
-    maxTitleWidth,
-    titleFontSize,
-    template.typography.title.maxLines || 2
-  );
+  const maxTextWidth = width - padding * 2;
+  const titleLines = wrapText(metadata.title, maxTextWidth, titleFontSize, title.maxLines);
   const descLines = metadata.description
-    ? wrapText(
-        metadata.description,
-        maxDescWidth,
-        descFontSize,
-        template.typography.description?.maxLines || 2
-      )
+    ? wrapText(metadata.description, maxTextWidth, descFontSize, description.maxLines)
     : [];
 
   // Calculate positions
-  const titleY = calculateTitlePosition(
-    height,
-    padding,
-    titleLines.length,
-    titleFontSize,
-    titleLineHeight,
-    template.layout.titlePosition
-  );
-  const descY = titleY + titleLines.length * titleFontSize * titleLineHeight + 20;
+  const titleHeight = titleLines.length * titleFontSize * titleLineHeight;
+  const titleY = (height - titleHeight) / 2 + titleFontSize;
+  const descY = titleY + titleHeight + 20;
   const siteNameY = height - padding - 10;
 
-  // Create overlay SVG
-  const overlaySvg = `
+  return `
     <svg width="${width}" height="${height}" xmlns="http://www.w3.org/2000/svg">
       <defs>
         <style>
@@ -286,16 +286,12 @@ async function generateTextOverlay(
           }
           .siteName { 
             font-family: ${sansFontStack}; 
-            font-size: ${siteNameFontSize}px; 
+            font-size: 20px;
             font-weight: 600; 
             fill: ${textColor};
             opacity: 0.8;
           }
         </style>
-        <linearGradient id="overlayGradient" x1="0%" y1="0%" x2="0%" y2="100%">
-          <stop offset="0%" style="stop-color:rgba(0,0,0,0.6);stop-opacity:1" />
-          <stop offset="100%" style="stop-color:rgba(0,0,0,0.2);stop-opacity:1" />
-        </linearGradient>
         ${createTextShadowFilter({
           id: 'titleShadow',
           canvasWidth: width,
@@ -319,9 +315,6 @@ async function generateTextOverlay(
           color: 'rgba(0,0,0,0.3)',
         })}
       </defs>
-      
-      <!-- Semi-transparent overlay for better text readability -->
-      ${metadata.image ? `<rect width="${width}" height="${height}" fill="url(#overlayGradient)"/>` : ''}
       
       <!-- Title -->
       ${titleLines
@@ -360,34 +353,6 @@ async function generateTextOverlay(
       <rect x="${padding}" y="${titleY - titleFontSize - 10}" width="60" height="4" fill="${validateColor(options.colors?.accent || '#4a9eff')}" rx="2"/>
     </svg>
   `;
-
-  return renderOverlaySvg(overlaySvg, options);
-}
-
-/**
- * Calculate title position based on layout configuration
- */
-function calculateTitlePosition(
-  height: number,
-  padding: number,
-  lineCount: number,
-  fontSize: number,
-  lineHeight: number,
-  position?: 'top' | 'center' | 'bottom' | 'left' | 'right'
-): number {
-  const totalTextHeight = lineCount * fontSize * lineHeight;
-
-  switch (position) {
-    case 'top':
-      return padding + fontSize;
-    case 'bottom':
-      return height - padding - totalTextHeight;
-    case 'left':
-    case 'right':
-    case 'center':
-    default:
-      return (height - totalTextHeight) / 2 + fontSize;
-  }
 }
 
 /**
@@ -421,29 +386,12 @@ export async function createFallbackImageWithDetails(
       siteName: stripLeadingWww(domain),
     };
 
-    // Use a simple template for fallback
-    const fallbackTemplate: TemplateConfig = {
-      name: 'fallback',
-      layout: {
-        padding: 60,
-        titlePosition: 'center',
-      },
-      typography: {
-        title: {
-          fontSize: 42,
-          fontWeight: '600',
-          lineHeight: 1.3,
-          maxLines: 2,
-        },
-        description: {
-          fontSize: 22,
-          lineHeight: 1.4,
-          maxLines: 1,
-        },
-      },
-    };
-
-    const buffer = await generateImage(fallbackMetadata, fallbackTemplate, options);
+    const { buffer } = await renderImage(
+      normalizeMetadataForRendering(fallbackMetadata, 'custom'),
+      fallbackTemplate,
+      // Pass the caller's own object: font setup is tracked by its identity.
+      options as SanitizedOptions
+    );
 
     return {
       buffer,
@@ -451,6 +399,9 @@ export async function createFallbackImageWithDetails(
       template: 'fallback',
     };
   } catch (error) {
+    if (error instanceof PreviewGeneratorError) {
+      throw error;
+    }
     throw new PreviewGeneratorError(
       ErrorType.IMAGE_ERROR,
       'Failed to create fallback image',
