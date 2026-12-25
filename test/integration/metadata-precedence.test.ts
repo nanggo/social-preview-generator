@@ -12,6 +12,41 @@ describe('metadata precedence with the real HTML parser', () => {
   afterEach(() => vi.restoreAllMocks());
 
   it.each([
+    ['', 'Example App'],
+    ['<meta name="twitter:site" content="@example">', '@example'],
+    ['<meta property="og:site_name" content="Example Site">', 'Example Site'],
+  ])('uses application-name after social site names (%s)', async (socialTag, siteName) => {
+    const html = `<head>${socialTag}<meta name="application-name" content="Example App"></head>`;
+    vi.spyOn(axios, 'get').mockResolvedValue({ data: html });
+    vi.spyOn(secureAgent, 'validateRequestSecurity')
+      .mockResolvedValue({ allowed: true, allowedIPs: [], blockedIPs: [] });
+
+    await expect(extractMetadata(`https://example.com/${encodeURIComponent(siteName)}`))
+      .resolves.toMatchObject({ siteName });
+  });
+
+  it.each([
+    {
+      name: 'empty duplicates leave populated metadata intact',
+      tags: `<meta property="og:title" content="Article"><meta property="og:title" content="">
+        <meta name="twitter:description" content="Intro"><meta name="twitter:description" content="  ">`,
+      title: 'Article', description: 'Intro', image: 'logo.jpg',
+    },
+    {
+      name: 'invalid images do not hide a usable relative OG image',
+      tags: `${twitterTags}
+        <meta property="og:image:secure_url" content="data:,bad">
+        <meta property="og:image" content="data:image/png;base64,AAAA">
+        <meta property="og:image:width" content="1200">
+        <meta property="og:image" content="/cover.jpg">`,
+      title: 'Card title', description: 'Card description', image: 'cover.jpg',
+    },
+    {
+      name: 'invalid Twitter images do not hide a protocol-relative image',
+      tags: `<meta name="twitter:image" content="data:,bad">
+        <meta name="twitter:image" content="//example.com/card.jpg">`,
+      title: 'Page title', description: 'Page description', image: 'card.jpg',
+    },
     {
       name: 'Twitter Card overrides ordinary HTML',
       tags: twitterTags,

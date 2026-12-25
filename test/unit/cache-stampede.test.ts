@@ -12,11 +12,11 @@ import {
 } from '../../src/core/metadata-extractor';
 import { metadataCache } from '../../src/utils/cache';
 import axios from 'axios';
-import ogs from 'open-graph-scraper';
+import { readHtmlMetadata } from '../../src/utils/html-reduction';
 
 // Mock external dependencies to control timing and behavior
 vi.mock('axios');
-vi.mock('open-graph-scraper');
+vi.mock('../../src/utils/html-reduction', { spy: true });
 vi.mock('../../src/utils/enhanced-secure-agent', () => ({
   getEnhancedSecureHttpAgent: vi.fn(() => null),
   getEnhancedSecureHttpsAgent: vi.fn(() => null),
@@ -24,7 +24,7 @@ vi.mock('../../src/utils/enhanced-secure-agent', () => ({
 }));
 
 const mockedAxios = axios as vi.Mocked<typeof axios>;
-const mockedOgs = ogs as vi.MockedFunction<typeof ogs>;
+const mockedParser = vi.mocked(readHtmlMetadata);
 
 describe('Cache Stampede Prevention', () => {
   beforeEach(() => {
@@ -44,7 +44,7 @@ describe('Cache Stampede Prevention', () => {
     it('should prevent multiple concurrent requests for the same URL', async () => {
       const testUrl = 'https://example.com';
       let axiosCallCount = 0;
-      let ogsCallCount = 0;
+      let parserCallCount = 0;
       
       // Mock axios.get to simulate slow network request
       mockedAxios.get.mockImplementation(async () => {
@@ -57,19 +57,14 @@ describe('Cache Stampede Prevention', () => {
         };
       });
 
-      // Mock ogs to return successful metadata
-      mockedOgs.mockImplementation(async () => {
-        ogsCallCount++;
+      // Mock parser to return successful metadata
+      mockedParser.mockImplementation(async () => {
+        parserCallCount++;
         return {
-          error: false,
-          result: {
-            ogTitle: 'Test Title',
-            ogDescription: 'Test Description',
-            url: testUrl
-          },
-          html: '<html></html>',
-          response: {} as any
-        } as any;
+          ogTitle: 'Test Title',
+          ogDescription: 'Test Description',
+          url: testUrl
+        };
       });
 
       // Start multiple concurrent requests
@@ -98,7 +93,7 @@ describe('Cache Stampede Prevention', () => {
 
       // But the actual network requests should only happen once
       expect(axiosCallCount).toBe(1);
-      expect(ogsCallCount).toBe(1);
+      expect(parserCallCount).toBe(1);
 
       // In-flight requests should be cleared
       expect(getInflightRequestStats().count).toBe(0);
@@ -120,19 +115,13 @@ describe('Cache Stampede Prevention', () => {
         };
       });
 
-      // Mock ogs to return metadata extracted from provided HTML
-      mockedOgs.mockImplementation(async (options: any) => {
-        // Extract hostname from the HTML title since ogs receives only html (not url)
-        const titleMatch = options.html?.match(/<title>Title for ([^<]+)<\/title>/);
+      // Mock parser to return metadata extracted from provided HTML
+      mockedParser.mockImplementation(async html => {
+        const titleMatch = html.match(/<title>Title for ([^<]+)<\/title>/);
         const hostname = titleMatch ? titleMatch[1] : 'unknown';
         return {
-          error: false,
-          result: {
-            ogTitle: `Title for ${hostname}`,
-          },
-          html: options.html,
-          response: {} as any
-        } as any;
+          ogTitle: `Title for ${hostname}`,
+        };
       });
 
       // Start concurrent requests for different URLs
@@ -176,9 +165,9 @@ describe('Cache Stampede Prevention', () => {
         throw new Error('Network error');
       });
 
-      // Mock ogs to also fail (to prevent fallback)
-      mockedOgs.mockImplementation(async () => {
-        throw new Error('OGS also failed');
+      // Mock parser to also fail (to prevent fallback)
+      mockedParser.mockImplementation(async () => {
+        throw new Error('parser also failed');
       });
 
       // Start multiple concurrent requests that will fail
@@ -238,12 +227,7 @@ describe('Cache Stampede Prevention', () => {
         };
       });
 
-      mockedOgs.mockImplementation(async () => ({
-        error: false,
-        result: { ogTitle: 'Test Title' },
-        html: '<html></html>',
-        response: {} as any
-      } as any));
+      mockedParser.mockImplementation(async () => ({ ogTitle: 'Test Title' }));
 
       // Clear any existing requests
       clearInflightRequests();
@@ -332,10 +316,7 @@ describe('Cache Stampede Prevention', () => {
           });
         })
       );
-      mockedOgs.mockResolvedValue({
-        error: false,
-        result: { ogTitle: 'Test' },
-      } as any);
+      mockedParser.mockResolvedValue({ ogTitle: 'Test' });
 
       const first = extractMetadata('https://EXAMPLE.com:443/path?token=top-secret#one');
       const second = extractMetadata('https://example.com/path?token=top-secret#two');
@@ -359,12 +340,7 @@ describe('Cache Stampede Prevention', () => {
         headers: { 'content-type': 'text/html' }
       }));
 
-      mockedOgs.mockImplementation(async () => ({
-        error: false,
-        result: { ogTitle: 'Test Title' },
-        html: '<html></html>',
-        response: {} as any
-      } as any));
+      mockedParser.mockImplementation(async () => ({ ogTitle: 'Test Title' }));
 
       const testUrl = 'https://cache-key-test.com';
       

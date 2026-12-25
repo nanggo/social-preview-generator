@@ -1,99 +1,90 @@
-import ogs from 'open-graph-scraper';
 import { describe, expect, it } from 'vitest';
 import { ErrorType } from '../../src/types';
-import { reduceHtml } from '../../src/utils/html-reduction';
+import { readHtmlMetadata } from '../../src/utils/html-reduction';
 
 const repeat = (count: number, markup: string): string => markup.repeat(count);
 const formattingTags = (count: number): string =>
   Array.from({ length: count }, (_, index) => `<b a${index}>`).join('');
 
-/** What the scraper finds, without the charset, which it detects from the whole page. */
-async function scrape(html: string): Promise<Record<string, unknown>> {
-  const { result } = await ogs({ html });
-  const { result: declared } = await ogs({ html, onlyGetOpenGraphInfo: true });
-  const { charset: _charset, ogImage, ...fields } = result;
-  return { ...fields, ogImage: ogImage?.map(({ url }) => url), declared };
-}
-
-describe('reduceHtml', () => {
+describe('readHtmlMetadata', () => {
   it.each([
     [
       'the title',
       '<title>A &amp; B &amp;lt;i&amp;gt; &lt;b&gt;</title>',
-      { ogTitle: 'A & B &lt;i&gt; <b>' },
+      { htmlTitle: 'A & B &lt;i&gt; <b>' },
     ],
     [
       'ampersands',
       '<title>&&amp;&amp;#38;</title><img src="http://a.co/b.png?&\'&quot;&">',
-      { ogTitle: '&&&#38;', ogImage: ['http://a.co/b.png?&\'"&'] },
+      { htmlTitle: '&&&#38;', htmlImage: 'http://a.co/b.png?&\'"&' },
     ],
     [
       'the first of several titles',
       '<title>a</title><svg><title>b</title></svg>',
-      { ogTitle: 'a' },
+      { htmlTitle: 'a' },
     ],
-    ['a title with elements in it', '<svg><title>a<g>b</g></title></svg>', { ogTitle: 'ab' }],
-    ['a meta title', '<head><meta name="title" content="a &quot;b&quot;">', { ogTitle: 'a "b"' }],
+    ['a title with elements in it', '<svg><title>a<g>b</g></title></svg>', { htmlTitle: 'ab' }],
+    ['a meta title', '<head><meta name="title" content="a &quot;b&quot;">', { htmlTitle: 'a "b"' }],
     [
       'no meta title outside the head',
       '<body><meta name="title" content="a">',
-      { ogTitle: undefined },
+      { htmlTitle: undefined },
     ],
     [
       'a post title',
       '<p class="x post-title">a <b>b</b></p><p class="post-title">c',
-      { ogTitle: 'a bc' },
+      { htmlTitle: 'a bc' },
     ],
     [
       'nested post titles',
       '<p class="post-title">a<i class="post-title">b</i>',
-      { ogTitle: 'abb' },
+      { htmlTitle: 'abb' },
     ],
     [
       'a post title in a template',
       '<template><p class="post-title">a</p></template>',
-      { ogTitle: 'a' },
+      { htmlTitle: 'a' },
     ],
-    ['an entry title', '<div class="entry-title">a</div>', { ogTitle: 'a' }],
+    ['an entry title', '<div class="entry-title">a</div>', { htmlTitle: 'a' }],
     [
       'a post title after an empty title',
       '<svg><title></title></svg><p class="post-title">a',
-      { ogTitle: 'a' },
+      { htmlTitle: 'a' },
     ],
     [
       'a title that is a post title',
       '<title class="post-title">a</title><meta name="description" content="b">',
-      { ogTitle: 'a', ogDescription: 'b' },
+      { htmlTitle: 'a', htmlDescription: 'b' },
     ],
-    ['a similar class name', '<div class="post-titles">a</div>', { ogTitle: undefined }],
+    ['a similar class name', '<div class="post-titles">a</div>', { htmlTitle: undefined }],
     [
       'links in a heading',
       '<h1 class="Page-Title">a <a>b</a> <a>c</a></h1><a>d</a>',
-      { ogTitle: 'bc' },
+      { htmlTitle: 'bc' },
     ],
-    ['a heading', '<h1 class="Page-Title">a</h1><h1>b</h1>', { ogTitle: 'a' }],
-    ['a heading without a title class', '<h1 class="x">a</h1>', { ogTitle: undefined }],
+    ['a heading', '<h1 class="Page-Title">a</h1><h1>b</h1>', { htmlTitle: 'a' }],
+    ['a heading without a title class', '<h1 class="x">a</h1>', { htmlTitle: undefined }],
     [
       'a heading and a description',
       '<h1 class="title">a</h1><p id="description">b</p><p id="x">c</p>',
-      { ogTitle: 'a', ogDescription: 'b' },
+      { htmlTitle: 'a', htmlDescription: 'b' },
     ],
-    ['a meta description', '<head><meta name="description" content="a">', { ogDescription: 'a' }],
+    ['a meta description', '<head><meta name="description" content="a">', { htmlDescription: 'a' }],
     [
       'a description by itemprop',
       '<head><meta itemprop="description" content="a">',
-      { ogDescription: 'a' },
+      { htmlDescription: 'a' },
     ],
     [
       'a description by id',
       '<h1 id="description" class="title">a</h1>',
-      { ogTitle: 'a', ogDescription: 'a' },
+      { htmlTitle: 'a', htmlDescription: 'a' },
     ],
     [
       'images',
       '<img src="/a.png"><img src="http://a.co/b.png?c&amp;d"><image src="http://a.co/e.png">',
       {
-        ogImage: ['http://a.co/b.png?c&d', 'http://a.co/e.png'],
+        htmlImage: 'http://a.co/b.png?c&d',
       },
     ],
     ['the language', '<html lang="ko"><svg><html lang="en">', { ogLocale: 'ko' }],
@@ -128,7 +119,7 @@ describe('reduceHtml', () => {
     [
       'addresses in other scripts',
       '<link rel="icon" href="/가"><img src="http://a.co/가.png">',
-      { favicon: '/가', ogImage: ['http://a.co/가.png'] },
+      { favicon: '/가', htmlImage: 'http://a.co/가.png' },
     ],
     [
       'the order of a template in the head',
@@ -143,31 +134,51 @@ describe('reduceHtml', () => {
     [
       'text that only looks like markup',
       '<!--<title>a</title>--><script>"<title>b</title>"</script><p title="<title>c</title>">',
-      { ogTitle: undefined },
+      { htmlTitle: undefined },
+    ],
+    [
+      'competing image aliases and dimensions',
+      `<meta property="og:image" content="ordinary.png">
+       <meta property="og:image:secure_url" content="small.png">
+       <meta property="og:image:width" content="30">
+       <meta property="og:image:secure_url" content="large.png">
+       <meta property="og:image:width" content="1200">
+       <meta name="twitter:image:src" content="card.jpg">`,
+      { ogImage: ['large.png', 'small.png', 'ordinary.png'], twitterImage: ['card.jpg'] },
+    ],
+    [
+      'site and article fields',
+      `<meta property="og:site_name" content="Example">
+       <meta property="article:published_time" content="2026-02-04">
+       <meta property="article:author" content="Author">
+       <meta name="dc.creator" content="Editor">`,
+      {
+        ogSiteName: 'Example',
+        articlePublishedTime: '2026-02-04',
+        articleAuthor: 'Author',
+        dcCreator: 'Editor',
+      },
     ],
   ])('keeps %s', async (_, html, expected) => {
-    const original = await scrape(html);
-    const found = Object.fromEntries(Object.keys(expected).map((key) => [key, original[key]]));
-
-    expect(found).toEqual(expected);
-    expect(await scrape(await reduceHtml(html))).toEqual(original);
+    const fields = await readHtmlMetadata(html);
+    expect(Object.fromEntries(Object.keys(expected).map((key) => [key, fields[key]]))).toEqual(
+      expected
+    );
   });
 
-  it('writes nothing that parser versions read differently', async () => {
+  it('reads malformed pages using the pinned parser', async () => {
     const article = '<svg><desc><table><tr><td><p class="entry-title">a<img src="/b"><p>c';
-
-    await expect(reduceHtml(article)).resolves.toBe(
-      '<html><head></head><body><div class="entry-title">a</div><img src="/b"></body></html>'
-    );
-    // parse5 7 reads the rest of these pages as markup
+    await expect(readHtmlMetadata(article)).resolves.toMatchObject({ htmlTitle: 'a' });
     for (const prefix of ['<math><mi><i></mi><title>', '<svg><title><g></title><style>']) {
-      const reduced = await reduceHtml(`${prefix}<img src="/a"><div class="post-title">`);
-      expect(reduced).not.toMatch(/<img|<div/);
+      const fields = await readHtmlMetadata(
+        `${prefix}<img src="https://example.org/a.jpg"><div class="post-title">`
+      );
+      expect(fields.htmlImage).toBeUndefined();
     }
   });
 
-  it('returns an empty page as it is, so that the scraper rejects it', async () => {
-    await expect(reduceHtml('')).resolves.toBe('');
+  it('rejects an empty response', async () => {
+    await expect(readHtmlMetadata('')).rejects.toThrow('Empty HTML response');
   });
 
   describe('with pages that are slow to scrape', () => {
@@ -188,61 +199,63 @@ describe('reduceHtml', () => {
         `<p ${Array.from({ length: 50_000 }, (_, index) => `a${index}`).join(' ')}>`,
       ],
     ])('drops %s', async (_, html) => {
-      await expect(reduceHtml(html)).resolves.toBe('<html><head></head><body></body></html>');
+      const fields = await readHtmlMetadata(html);
+      expect(Object.values(fields).every((value) => value === undefined)).toBe(true);
     });
 
-    it('drops other attributes', async () => {
+    it('ignores unrelated attributes', async () => {
       const attributes = Array.from({ length: 50_000 }, (_, index) => `a${index}`).join(' ');
-      expect(await reduceHtml(`<meta ${attributes} name="b">`)).toContain(
-        '<head><meta name="b"></head>'
-      );
+      expect(
+        await readHtmlMetadata(`<meta ${attributes} name="author" content="A">`)
+      ).toMatchObject({ author: 'A' });
     });
 
     it('collapses whitespace', async () => {
-      const reduced = await reduceHtml(`<title>a${repeat(100_000, ' \n')}b</title>`);
-      expect(reduced).toContain('<title>a b</title>');
+      const fields = await readHtmlMetadata(`<title>a${repeat(100_000, ' \n')}b</title>`);
+      expect(fields.htmlTitle).toBe('a b');
     });
 
-    it('keeps the first images', async () => {
-      const reduced = await reduceHtml(repeat(6_000, '<img src="/a">'));
-      expect(reduced.match(/<img /g)).toHaveLength(5_000);
+    it('bounds the search for the first usable image', async () => {
+      const images = repeat(4_999, '<img src="/a">');
+      const valid = '<img src="https://example.org/icon.jpg">';
+      expect((await readHtmlMetadata(images + valid)).htmlImage).toBe(
+        'https://example.org/icon.jpg'
+      );
+      expect((await readHtmlMetadata(images + '<img>' + valid)).htmlImage).toBeUndefined();
     });
 
     it('keeps the start of long and nested titles', async () => {
-      const long = await reduceHtml(
+      const long = await readHtmlMetadata(
         `<title>${repeat(300_000, 'a')}</title><p class="post-title">b`
       );
-      expect(long).toBe(
-        `<html><head><title>${repeat(50_000, 'a')}</title></head><body><div class="post-title">b</div></body></html>`
-      );
+      expect(long.htmlTitle).toBe(repeat(50_000, 'a'));
 
-      const nested = await reduceHtml(
+      const nested = await readHtmlMetadata(
         repeat(10_000, '<div class="post-title">') + repeat(100_000, 'a')
       );
-      expect(nested.match(/<div /g)).toHaveLength(5_000);
-      expect(nested.match(/a{100}/g)).toHaveLength(5_000);
+      expect(nested.htmlTitle).toHaveLength(500_000);
 
-      const links = await reduceHtml('<h1 class="title"><svg>' + repeat(10_000, '<a>'));
-      expect(links.match(/<a>/g)).toHaveLength(4_999);
+      const links = await readHtmlMetadata('<h1 class="title"><svg>' + repeat(10_000, '<a>') + 'x');
+      expect(links.htmlTitle).toHaveLength(4_999);
     });
 
     it('does not copy the attributes of reopened formatting', async () => {
       const html = `<p><b class="post-title ${repeat(100_000, 'a')}">` + repeat(1_000, '<p>b');
-      expect((await reduceHtml(html)).length).toBeLessThan(100_000);
+      expect((await readHtmlMetadata(html)).htmlTitle).toHaveLength(1_000);
     });
 
-    it('shortens names that the scraper compares with every known one', async () => {
-      const reduced = await reduceHtml(
-        `<meta name="${repeat(200, 'a')}"><meta property="${repeat(3, '\u0130')}">`
+    it('ignores unrecognized metadata names', async () => {
+      const fields = await readHtmlMetadata(
+        `<meta name="${repeat(200, 'a')}" content="a"><meta property="__proto__" content="b">`
       );
-      expect(reduced).toContain(`<meta name="${repeat(100, 'a')}"><meta property="???">`);
+      expect(Object.values(fields).every((value) => value === undefined)).toBe(true);
     });
 
     it.each([
       ['reopened formatting that multiplies', '<p>' + formattingTags(20) + repeat(30_000, '<p>a')],
       ['many different open formatting tags', formattingTags(20_000)],
     ])('rejects %s', async (_, html) => {
-      await expect(reduceHtml(html)).rejects.toMatchObject({
+      await expect(readHtmlMetadata(html)).rejects.toMatchObject({
         type: ErrorType.FETCH_ERROR,
         message: 'HTML structure is too complex',
       });

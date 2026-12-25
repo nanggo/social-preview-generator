@@ -33,7 +33,7 @@ import {
 import { createSecurityPolicyError } from '../utils/security-policy-error';
 import { createSafeErrorDetails, getSafeUrlOrigin } from '../utils/network-diagnostics';
 import { decodeHtml } from '../utils/html-decoding';
-import { reduceHtml } from '../utils/html-reduction';
+import { readHtmlMetadata } from '../utils/html-reduction';
 import { isPrivateOrReservedIP } from '../utils/ip-validation';
 
 // Allowed MIME types for images
@@ -140,24 +140,15 @@ function createRedirectValidator(
   };
 }
 
-/**
- * Extract image URL from OG/Twitter image data that may be a string, object, or array
- */
-function extractImageUrlFromData(data: unknown): string | undefined {
-  if (Array.isArray(data)) {
-    const first = data[0];
-    if (typeof first === 'object' && first !== null && 'url' in first) {
-      const url = (first as { url: unknown }).url;
-      return typeof url === 'string' ? url : undefined;
-    }
-    if (typeof first === 'string') {
-      return first;
-    }
-  } else if (typeof data === 'object' && data !== null && 'url' in data) {
-    const url = (data as { url: unknown }).url;
-    return typeof url === 'string' ? url : undefined;
-  } else if (typeof data === 'string') {
-    return data;
+/** Try candidates in priority order against the page URL after redirects. */
+function resolveImage(data: unknown, baseUrl: string): string | undefined {
+  for (const candidate of Array.isArray(data) ? data : [data]) {
+    const value = candidate && typeof candidate === 'object' && 'url' in candidate
+      ? candidate.url
+      : candidate;
+    if (typeof value !== 'string') continue;
+    const url = resolveHttpUrl(value, baseUrl);
+    if (url) return url;
   }
   return undefined;
 }
@@ -419,7 +410,7 @@ async function validateUrlSecurity(
 }
 
 /**
- * Fetch Open Graph data using open-graph-scraper
+ * Fetch the page and extract metadata without making additional requests
  */
 async function fetchOpenGraphData(
   url: string,
@@ -497,48 +488,8 @@ async function fetchOpenGraphData(
     );
   }
 
-  // Phase 2: Parse OG data from fetched HTML
-  // Note: ogs rejects calls with both `html` and `url` — only pass `html`
   try {
-    const reducedHtml = await reduceHtml(html);
-    const { default: ogs } = await import('open-graph-scraper');
-    const { error, result } = await ogs({ html: reducedHtml });
-
-    if (error) {
-      throw new Error('Failed to parse Open Graph data');
-    }
-
-    // OGS fills missing OG fields from ordinary HTML. Distinguish a declared
-    // OG value from that fallback only when it would change a Twitter card.
-    if (
-      hasCompetingValues(result.ogTitle, result.twitterTitle) ||
-      hasCompetingValues(result.ogDescription, result.twitterDescription) ||
-      (result.twitterImage && hasCompetingValues(
-        resolveHttpUrl(extractImageUrlFromData(result.ogImage), finalUrl),
-        resolveHttpUrl(extractImageUrlFromData(result.twitterImage), finalUrl)
-      ))
-    ) {
-      const { result: declared, error: declarationError } = await ogs({
-        html: reducedHtml,
-        onlyGetOpenGraphInfo: true,
-      });
-      if (declarationError) throw new Error('Failed to parse Open Graph data');
-
-      return {
-        data: {
-          ...result,
-          htmlTitle: result.ogTitle,
-          htmlDescription: result.ogDescription,
-          htmlImage: result.ogImage,
-          ogTitle: declared.ogTitle,
-          ogDescription: declared.ogDescription,
-          ogImage: declared.ogImage,
-        },
-        finalUrl,
-      };
-    }
-
-    return { data: result, finalUrl };
+    return { data: await readHtmlMetadata(html), finalUrl };
   } catch (parseError) {
     if (parseError instanceof PreviewGeneratorError) throw parseError;
     throw new PreviewGeneratorError(
@@ -547,11 +498,6 @@ async function fetchOpenGraphData(
       createSafeErrorDetails(parseError)
     );
   }
-}
-
-function hasCompetingValues(left: unknown, right: unknown): boolean {
-  return typeof left === 'string' && typeof right === 'string' &&
-    left.trim() !== '' && right.trim() !== '' && left !== right;
 }
 
 /**
@@ -576,9 +522,9 @@ function parseMetadata(ogData: Record<string, unknown>, url: string): ExtractedM
 
   // Extract image URL (prioritize OG image, then Twitter image)
   const image =
-    resolveHttpUrl(extractImageUrlFromData(ogData.ogImage), url) ??
-    resolveHttpUrl(extractImageUrlFromData(ogData.twitterImage), url) ??
-    resolveHttpUrl(extractImageUrlFromData(ogData.htmlImage), url);
+    resolveImage(ogData.ogImage, url) ??
+    resolveImage(ogData.twitterImage, url) ??
+    resolveImage(ogData.htmlImage, url);
 
   // Extract site name
   const siteName =

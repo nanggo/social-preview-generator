@@ -1,6 +1,6 @@
 # Rate Limiting Middleware Examples
 
-These examples support the current `@nanggo/social-preview` API on Node.js 22.13+ (22.x)
+These examples support the current `@nanggo/social-preview` API on Node.js 22.19+ (22.x)
 or Node.js 24+. Authentication in the example server is deliberately mocked; replace it
 before exposing the server to other users.
 
