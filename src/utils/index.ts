@@ -2,7 +2,14 @@
  * Common utility functions shared across the project
  */
 
-import { estimateGraphemeWidth, graphemeSegmenter } from './text-width';
+import {
+  CJK_LINE_BREAK,
+  HANGUL,
+  PROHIBITED_LINE_END,
+  PROHIBITED_LINE_START,
+  estimateGraphemeWidth,
+  graphemeSegmenter,
+} from './text-width';
 
 // Re-export logger utilities
 export * from './logger';
@@ -192,15 +199,6 @@ export function wrapText(
     return Math.max(minGlyphWidth, estimateGraphemeWidth(grapheme, fontSize, minGlyphWidth));
   }
 
-  function measureWord(word: string): number {
-    let width = 0;
-    for (const { segment } of graphemeSegmenter.segment(word)) {
-      width += glyphWidth(segment);
-      if (width > maxWidth) break;
-    }
-    return width;
-  }
-
   function ellipsizeLine(line: string): string {
     const dotWidth = glyphWidth('.');
     const ellipsis = '.'.repeat(Math.min(3, Math.floor(maxWidth / dotWidth)));
@@ -215,21 +213,53 @@ export function wrapText(
     return line.slice(0, end).trimEnd() + ellipsis;
   }
 
-  const words = normalized.split(/\s+/u);
+  // Parts stay whole on a line: a word, or a piece of one that contains CJK text.
+  function splitIntoParts(): Array<{ text: string; width: number; startsWord: boolean }> {
+    const parts = [];
+    for (const word of normalized.split(/\s+/u)) {
+      let part = { text: '', width: 0, startsWord: true };
+      let previous = '';
+      for (const { segment } of graphemeSegmenter.segment(word)) {
+        const width = glyphWidth(segment);
+        if (previous && (CJK_LINE_BREAK.test(previous) || CJK_LINE_BREAK.test(segment))) {
+          // Korean breaks at spaces, so Hanja or a bracket stays with the Hangul it touches.
+          const isProhibited =
+            PROHIBITED_LINE_END.test(previous) ||
+            PROHIBITED_LINE_START.test(segment) ||
+            HANGUL.test(previous) ||
+            HANGUL.test(segment);
+          // Without any allowed break in a full line, break anyway instead of losing text.
+          const fillsLine = part.width <= maxWidth && part.width + width > maxWidth;
+          if (!isProhibited || fillsLine) {
+            parts.push(part);
+            part = { text: '', width: 0, startsWord: false };
+          }
+        }
+        part.text += segment;
+        part.width += width;
+        previous = segment;
+      }
+      parts.push(part);
+    }
+    return parts;
+  }
+
+  const parts = splitIntoParts();
   const lines: string[] = [];
-  let nextWord = 0;
-  while (nextWord < words.length && lines.length < maxLines) {
-    let line = words[nextWord++];
-    let lineWidth = measureWord(line);
-    while (nextWord < words.length) {
-      const candidateWidth = lineWidth + spaceWidth + measureWord(words[nextWord]);
+  let nextPart = 0;
+  while (nextPart < parts.length && lines.length < maxLines) {
+    let { text: line, width: lineWidth } = parts[nextPart++];
+    while (nextPart < parts.length) {
+      const { text, width, startsWord } = parts[nextPart];
+      const candidateWidth = lineWidth + (startsWord ? spaceWidth : 0) + width;
       if (candidateWidth > maxWidth) break;
       lineWidth = candidateWidth;
-      line += ` ${words[nextWord++]}`;
+      line += startsWord ? ` ${text}` : text;
+      nextPart++;
     }
 
-    const hasHiddenWords = lines.length + 1 === maxLines && nextWord < words.length;
-    const needsEllipsis = lineWidth > maxWidth || hasHiddenWords;
+    const hasHiddenParts = lines.length + 1 === maxLines && nextPart < parts.length;
+    const needsEllipsis = lineWidth > maxWidth || hasHiddenParts;
     lines.push(needsEllipsis ? ellipsizeLine(line) : line);
   }
 

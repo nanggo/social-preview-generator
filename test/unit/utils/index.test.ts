@@ -136,6 +136,89 @@ describe('Utility Functions', () => {
       expect(Array.isArray(defaultResult)).toBe(true);
       // Inter font should potentially fit more text per line (lower multiplier)
     });
+
+    it('continues Japanese and Chinese text on the next line without spaces', () => {
+      expect(wrapText('日本語のタイトルを折り返す', 100, 20, 3)).toEqual([
+        '日本語のタ',
+        'イトルを折',
+        'り返す',
+      ]);
+      expect(wrapText('日本語のタイトルを折り返す', 100, 20, 2)).toEqual([
+        '日本語のタ',
+        'イトル...',
+      ]);
+      expect(wrapText('ㄅㄆㄇㄈ', 40, 20, 2)).toEqual(['ㄅㄆ', 'ㄇㄈ']);
+    });
+
+    it('keeps CJK punctuation and small kana off prohibited line edges', () => {
+      expect(wrapText('今日は晴れ、明日は雨', 100, 20, 3)).toEqual(['今日は晴', 'れ、明日は', '雨']);
+      expect(wrapText('彼は「東京」と言う', 60, 20, 4)).toEqual(['彼は', '「東', '京」と', '言う']);
+      expect(wrapText('新しいチョコ', 80, 20, 2)).toEqual(['新しい', 'チョコ']);
+      expect(wrapText('大きなデータ', 80, 20, 2)).toEqual(['大きな', 'データ']);
+      expect(wrapText('你好，世界！这是“测试”标题。', 100, 20, 4)).toEqual([
+        '你好，世',
+        '界！这是',
+        '“测试”标',
+        '题。',
+      ]);
+    });
+
+    it('breaks a run without any allowed break only when it is wider than the line', () => {
+      expect(wrapText('すごーーーーーい', 60, 20, 4)).toEqual(['す', 'ごーー', 'ーーー', 'い']);
+    });
+
+    it('keeps Latin runs together inside CJK text and shortens only oversized ones', () => {
+      expect(wrapText('Next.jsで作るブログ', 120, 20, 2)).toEqual(['Next.jsで', '作るブログ']);
+      expect(wrapText('最新版のNext.jsで作る', 120, 20, 3)).toEqual([
+        '最新版の',
+        'Next.jsで',
+        '作る',
+      ]);
+      expect(wrapText('詳細はhttps://example.com/postsを参照', 120, 20, 3)).toEqual([
+        '詳細は',
+        'https:/...',
+        'を参照',
+      ]);
+    });
+
+    it('breaks Korean at spaces and only between Hanja inside a word', () => {
+      expect(wrapText('서울·부산 여행기', 100, 20, 2)).toEqual(['서울·부산', '여행기']);
+      expect(wrapText('가나다라마바사 여행', 100, 20, 2)).toEqual(['가나다...', '여행']);
+      expect(wrapText('오늘 尹대통령 발표', 100, 20, 3)).toEqual(['오늘', '尹대통령', '발표']);
+      expect(wrapText('소설 「채식주의자」를 읽고', 180, 20, 3)).toEqual([
+        '소설',
+        '「채식주의자」를',
+        '읽고',
+      ]);
+      expect(wrapText('韓国語の한글を学ぶ', 100, 20, 3)).toEqual(['韓国語', 'の한글を学', 'ぶ']);
+      expect(wrapText('대한민국(大韓民國)의 경제', 120, 20, 3)).toEqual([
+        '대한민국(大',
+        '韓民國)의',
+        '경제',
+      ]);
+    });
+
+    it('does not split combining marks or emoji sequences in CJK text', () => {
+      const decomposed = 'か\u3099き\u3099く\u3099';
+      expect(wrapText(decomposed, 40, 20, 2)).toEqual(['か\u3099き\u3099', 'く\u3099']);
+      expect(wrapText('家族👨‍👩‍👧‍👦写真👍🏽', 60, 20, 2)).toEqual(['家族👨‍👩‍👧‍👦', '写真👍🏽']);
+    });
+
+    it('keeps typed spaces between CJK words and adds none', () => {
+      expect(wrapText('東京 夜景　写真集', 100, 20, 2)).toEqual(['東京 夜景', '写真集']);
+      expect(wrapText('東京 夜景写真集', 80, 20, 3)).toEqual(['東京 夜', '景写真集']);
+    });
+
+    it('returns the whole CJK source at any line width', () => {
+      const text = '「Next.js 16」で作る、最速のブログ！（第２回）新機能・設定をやさしく解説〜はじめに…';
+      for (let maxWidth = 110; maxWidth <= 900; maxWidth += 7) {
+        const lines = wrapText(text, maxWidth, 20, 100);
+        expect(lines.join('').replace(/\s/gu, '')).toBe(text.replace(/\s/gu, ''));
+        for (const line of lines) {
+          expect(line).not.toMatch(/^[」、！）・ょっー…]|[「（]$/u);
+        }
+      }
+    });
   });
 
   describe('generateSvgGradient', () => {
