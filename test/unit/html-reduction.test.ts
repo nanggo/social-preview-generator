@@ -108,7 +108,7 @@ describe('readHtmlMetadata', () => {
         ogTitle: 'b',
         ogDescription: 'c',
         twitterTitle: 'd',
-        ogImage: '/e',
+        ogImage: ['/e'],
       },
     ],
     [
@@ -144,7 +144,7 @@ describe('readHtmlMetadata', () => {
        <meta property="og:image:secure_url" content="large.png">
        <meta property="og:image:width" content="1200">
        <meta name="twitter:image:src" content="card.jpg">`,
-      { ogImage: 'large.png', twitterImage: 'card.jpg' },
+      { ogImage: ['large.png', 'small.png', 'ordinary.png'], twitterImage: ['card.jpg'] },
     ],
     [
       'site and article fields',

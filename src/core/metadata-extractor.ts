@@ -140,24 +140,15 @@ function createRedirectValidator(
   };
 }
 
-/**
- * Extract image URL from OG/Twitter image data that may be a string, object, or array
- */
-function extractImageUrlFromData(data: unknown): string | undefined {
-  if (Array.isArray(data)) {
-    const first = data[0];
-    if (typeof first === 'object' && first !== null && 'url' in first) {
-      const url = (first as { url: unknown }).url;
-      return typeof url === 'string' ? url : undefined;
-    }
-    if (typeof first === 'string') {
-      return first;
-    }
-  } else if (typeof data === 'object' && data !== null && 'url' in data) {
-    const url = (data as { url: unknown }).url;
-    return typeof url === 'string' ? url : undefined;
-  } else if (typeof data === 'string') {
-    return data;
+/** Try candidates in priority order against the page URL after redirects. */
+function resolveImage(data: unknown, baseUrl: string): string | undefined {
+  for (const candidate of Array.isArray(data) ? data : [data]) {
+    const value = candidate && typeof candidate === 'object' && 'url' in candidate
+      ? candidate.url
+      : candidate;
+    if (typeof value !== 'string') continue;
+    const url = resolveHttpUrl(value, baseUrl);
+    if (url) return url;
   }
   return undefined;
 }
@@ -531,9 +522,9 @@ function parseMetadata(ogData: Record<string, unknown>, url: string): ExtractedM
 
   // Extract image URL (prioritize OG image, then Twitter image)
   const image =
-    resolveHttpUrl(extractImageUrlFromData(ogData.ogImage), url) ??
-    resolveHttpUrl(extractImageUrlFromData(ogData.twitterImage), url) ??
-    resolveHttpUrl(extractImageUrlFromData(ogData.htmlImage), url);
+    resolveImage(ogData.ogImage, url) ??
+    resolveImage(ogData.twitterImage, url) ??
+    resolveImage(ogData.htmlImage, url);
 
   // Extract site name
   const siteName =

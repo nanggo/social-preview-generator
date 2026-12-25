@@ -13,6 +13,27 @@ describe('metadata precedence with the real HTML parser', () => {
 
   it.each([
     {
+      name: 'empty duplicates leave populated metadata intact',
+      tags: `<meta property="og:title" content="Article"><meta property="og:title" content="">
+        <meta name="twitter:description" content="Intro"><meta name="twitter:description" content="  ">`,
+      title: 'Article', description: 'Intro', image: 'logo.jpg',
+    },
+    {
+      name: 'invalid images do not hide a usable relative OG image',
+      tags: `${twitterTags}
+        <meta property="og:image:secure_url" content="data:,bad">
+        <meta property="og:image" content="data:image/png;base64,AAAA">
+        <meta property="og:image:width" content="1200">
+        <meta property="og:image" content="/cover.jpg">`,
+      title: 'Card title', description: 'Card description', image: 'cover.jpg',
+    },
+    {
+      name: 'invalid Twitter images do not hide a protocol-relative image',
+      tags: `<meta name="twitter:image" content="data:,bad">
+        <meta name="twitter:image" content="//example.com/card.jpg">`,
+      title: 'Page title', description: 'Page description', image: 'card.jpg',
+    },
+    {
       name: 'Twitter Card overrides ordinary HTML',
       tags: twitterTags,
       title: 'Card title', description: 'Card description', image: 'twitter.jpg',

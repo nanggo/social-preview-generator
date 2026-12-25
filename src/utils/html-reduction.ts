@@ -104,7 +104,7 @@ export async function readHtmlMetadata(html: string): Promise<Record<string, unk
     },
   });
 
-  const fields: Record<string, string | undefined> = {};
+  const fields: Record<string, string | string[] | undefined> = {};
   const images = new Map<string, string[]>();
   const icons = new Map<string, string>();
   let metaTitle: string | undefined;
@@ -143,13 +143,13 @@ export async function readHtmlMetadata(html: string): Promise<Record<string, unk
         const content = attr('content');
         const value = content || attr('value');
         const field = META_FIELDS.get(key);
-        if (field) fields[field] = value;
+        if (field && value.trim()) fields[field] = value;
         if (IMAGE_FIELDS.has(key)) {
           const values = images.get(key) ?? [];
           if (values.length < 10) values.push(value);
           images.set(key, values);
         }
-        if (parentNode?.nodeName === 'head') {
+        if (parentNode?.nodeName === 'head' && content.trim()) {
           if (name.toLowerCase() === 'title') metaTitle ??= content;
           if (name.toLowerCase() === 'description') metaDescription ??= content;
           if (attr('itemprop') === 'description') itemDescription ??= content;
@@ -160,7 +160,7 @@ export async function readHtmlMetadata(html: string): Promise<Record<string, unk
         const rel = attr('rel').toLowerCase();
         const type = attr('type').toLowerCase();
         for (const key of ICON_KEYS) {
-          if (key === (key.includes('/') ? type : rel) && !icons.has(key))
+          if (key === (key.includes('/') ? type : rel) && !icons.has(key) && attr('href').trim())
             icons.set(key, attr('href'));
         }
       } else if (tagName === 'img' && !fields.htmlImage && ++imageCount <= MAX_IMAGES) {
@@ -224,15 +224,12 @@ export async function readHtmlMetadata(html: string): Promise<Record<string, unk
     metaDescription || itemDescription || parts.description.join('') || undefined;
   fields.ogLocale ||= language || itemLanguage || undefined;
   fields.favicon = ICON_KEYS.map((key) => icons.get(key)).find(Boolean) || appIcon;
-  fields.ogImage = preferredImage(images, 'og:image', [
+  fields.ogImage = rankImages(images, 'og:image', [
     'og:image:secure_url',
     'og:image',
     'og:image:url',
   ]);
-  fields.twitterImage = preferredImage(images, 'twitter:image', [
-    'twitter:image',
-    'twitter:image:src',
-  ]);
+  fields.twitterImage = rankImages(images, 'twitter:image', ['twitter:image', 'twitter:image:src']);
   return fields;
 }
 
@@ -260,20 +257,24 @@ function isFallbackImage(src: string): boolean {
 }
 
 /** Preserve media selection: prefer GIFs, then the largest declared dimension, then page order. */
-function preferredImage(
+function rankImages(
   images: Map<string, string[]>,
   prefix: string,
   keys: string[]
-): string | undefined {
-  const urls = keys.map((key) => images.get(key)).find(Boolean);
+): string[] | undefined {
   const widths = images.get(prefix + ':width');
   const heights = images.get(prefix + ':height');
-  return urls
-    ?.map((url, index) => ({
-      url,
-      gif: Number(/\.gif$/i.test(url)),
-      size: Math.max(Number(widths?.[index]) || 0, Number(heights?.[index]) || 0),
-    }))
-    .filter((image) => image.url)
-    .sort((a, b) => b.gif - a.gif || b.size - a.size)[0]?.url;
+  // Keep alternatives until the caller can validate them against the final page URL.
+  const ranked = keys.flatMap((key) =>
+    (images.get(key) ?? [])
+      .map((url, index) => ({
+        url,
+        gif: Number(/\.gif$/i.test(url)),
+        size: Math.max(Number(widths?.[index]) || 0, Number(heights?.[index]) || 0),
+      }))
+      .filter((image) => image.url.trim())
+      .sort((a, b) => b.gif - a.gif || b.size - a.size)
+      .map((image) => image.url)
+  );
+  return ranked.length ? ranked : undefined;
 }
