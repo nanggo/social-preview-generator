@@ -103,6 +103,27 @@ main().catch((error) => {
 이 모드에서는 페이지 URL을 요청하지 않습니다. 선택한 템플릿이 원격 `image`를 사용한다면
 해당 이미지는 요청할 수 있습니다.
 
+### 이미지를 한꺼번에 많이 만들 때
+
+한 process는 이미지를 동시에 4개까지 렌더링하고, 32개까지 대기시킵니다. 그보다 많은 호출은
+`IMAGE_ERROR`로 실패하므로, 사이트 전체를 `Promise.all` 하나에 넣지 말고 조금씩 나누어
+처리하세요.
+
+```javascript
+async function generateAll(posts) {
+  const groupSize = 4;
+
+  for (let start = 0; start < posts.length; start += groupSize) {
+    await Promise.all(
+      posts.slice(start, start + groupSize).map(async (post) => {
+        const image = await generatePreviewFromMetadata(post.metadata);
+        await writeFile(`public/og/${post.slug}.jpg`, image);
+      })
+    );
+  }
+}
+```
+
 ## 템플릿
 
 | 템플릿    | 적합한 용도                | 특징                                                 |
@@ -346,6 +367,9 @@ main().catch((error) => {
 - 원격 SVG 이미지는 기본으로 비활성화되며, 명시적으로 허용해도 정제 후 처리합니다.
 - 메타데이터 text 필드는 10,000자로 제한합니다. Sharp 작업 전에 템플릿 숫자 필드, CSS
   font weight 및 gradient 크기를 검증합니다.
+- 한 process는 이미지를 동시에 4개까지 렌더링하고 32개까지 대기시킵니다. 배경 이미지
+  다운로드에도 같은 제한이 적용됩니다. 이를 넘는 호출은 `IMAGE_ERROR`로 실패하며, 제한은
+  process 안의 모든 호출이 함께 사용합니다.
 - 생성된 SVG는 항목당 1MiB, SVG 캐시에 보관되는 전체 크기는 16MiB로 제한합니다.
 - 16MiB를 넘는 미리보기는 정상적으로 렌더링하지만 캐시하지 않습니다. 미리보기 캐시는
   이미지 buffer를 최대 64MiB까지 보관합니다.

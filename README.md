@@ -103,6 +103,26 @@ main().catch((error) => {
 The page URL is not fetched in this mode. A remote `image` can still be fetched when the selected
 template uses it.
 
+### Generating many images
+
+Each process renders 4 images at a time and queues up to 32 more. Calls beyond that reject with an
+`IMAGE_ERROR`, so do not pass a whole site to one `Promise.all`. Work through it in small groups:
+
+```javascript
+async function generateAll(posts) {
+  const groupSize = 4;
+
+  for (let start = 0; start < posts.length; start += groupSize) {
+    await Promise.all(
+      posts.slice(start, start + groupSize).map(async (post) => {
+        const image = await generatePreviewFromMetadata(post.metadata);
+        await writeFile(`public/og/${post.slug}.jpg`, image);
+      })
+    );
+  }
+}
+```
+
 ## Templates
 
 | Template  | Best for                           | Notes                                                     |
@@ -346,6 +366,9 @@ main().catch((error) => {
 - Remote SVG images are disabled by default and sanitized when explicitly enabled.
 - Metadata text fields are limited to 10,000 characters. Template numeric fields, CSS font weights,
   and gradient size are validated before Sharp work begins.
+- Each process renders at most 4 images at once and queues 32 more; downloading background images
+  has the same limits. Further calls reject with `IMAGE_ERROR`. The limits are shared by every call
+  in the process.
 - Generated SVGs are limited to 1 MiB each and 16 MiB total retained SVG-cache bytes.
 - Generated previews larger than 16 MiB render normally but are not cached. The preview cache
   retains at most 64 MiB of image buffers.
