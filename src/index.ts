@@ -32,7 +32,7 @@ import {
   type PreparedTemplateImage,
   type ProcessedTemplateImage,
 } from './core/template-image-processing';
-import { getCachedPreview, setCachedPreview } from './utils/preview-cache';
+import { withPreviewCache, type ProducedPreview } from './utils/preview-cache';
 import { startCacheCleanup, isCacheCleanupRunning } from './utils/cache';
 import { withPreparedRenderSlot, withRenderSlot } from './utils/render-limiter';
 import { isSharpProcessingTimeout } from './utils/sharp-timeout';
@@ -97,10 +97,65 @@ function createMetadataPreviewCacheKey(metadata: ExtractedMetadata): string {
 async function renderPreviewFromMetadata(
   metadata: ExtractedMetadata,
   finalOptions: SanitizedOptions
-): Promise<GeneratedPreview> {
+): Promise<ProducedPreview> {
   const template = validateTemplateConfig(getTemplate(finalOptions.template));
   const rendered = await generateImageWithSanitizedOptions(metadata, template, finalOptions);
-  return createPreviewResult(rendered.buffer, rendered.effectiveMetadata, finalOptions);
+  // The renderer drops metadata.image only when the photo could not be used.
+  const lostImage = Boolean(metadata.image) && !rendered.effectiveMetadata.image;
+  return {
+    preview: createPreviewResult(rendered.buffer, rendered.effectiveMetadata, finalOptions),
+    ttlMs: lostImage ? FALLBACK_PREVIEW_CACHE_TTL_MS : undefined,
+  };
+}
+
+async function renderPreviewFromUrl(
+  normalizedUrl: string,
+  finalOptions: SanitizedOptions
+): Promise<ProducedPreview> {
+  // Extract metadata from URL once
+  let metadata: ExtractedMetadata;
+  try {
+    metadata = await extractMetadata(normalizedUrl, finalOptions.security);
+
+    // Validate metadata
+    if (!validateMetadata(metadata)) {
+      // Apply fallbacks if metadata is incomplete
+      metadata = applyFallbacks(metadata, normalizedUrl);
+    }
+  } catch (error) {
+    // Input and security-policy violations must remain observable to callers.
+    // Falling back here would turn a rejected URL (for example, HTTP in
+    // HTTPS-only mode or a blocked SSRF target) into a successful response.
+    if (
+      error instanceof PreviewGeneratorError &&
+      error.type === ErrorType.VALIDATION_ERROR
+    ) {
+      throw error;
+    }
+
+    // If metadata extraction fails completely, use fallback
+    if (
+      finalOptions.fallback?.strategy === 'generate' ||
+      finalOptions.fallback?.strategy === 'auto'
+    ) {
+      const fallback = await createFallbackImageWithDetails(normalizedUrl, finalOptions);
+      const fallbackResult: GeneratedPreview = {
+        buffer: fallback.buffer,
+        format: 'jpeg',
+        dimensions: {
+          width: finalOptions.width || DEFAULT_DIMENSIONS.width,
+          height: finalOptions.height || DEFAULT_DIMENSIONS.height,
+        },
+        metadata: fallback.metadata,
+        template: fallback.template,
+        cached: false,
+      };
+      return { preview: fallbackResult, ttlMs: FALLBACK_PREVIEW_CACHE_TTL_MS };
+    }
+    throw error;
+  }
+
+  return renderPreviewFromMetadata(metadata, finalOptions);
 }
 
 /**
@@ -341,70 +396,9 @@ export async function generatePreviewWithDetails(
     });
     const finalOptions = resolveRequestFonts(validatedOptions);
 
-    const shouldCache = finalOptions.cache === true;
-    if (shouldCache) {
-      const cached = getCachedPreview(normalizedUrl, finalOptions);
-      if (cached) {
-        return { ...cached, cached: true };
-      }
-    }
-
-    // Extract metadata from URL once
-    let metadata: ExtractedMetadata;
-    try {
-      metadata = await extractMetadata(normalizedUrl, finalOptions.security);
-
-      // Validate metadata
-      if (!validateMetadata(metadata)) {
-        // Apply fallbacks if metadata is incomplete
-        metadata = applyFallbacks(metadata, normalizedUrl);
-      }
-    } catch (error) {
-      // Input and security-policy violations must remain observable to callers.
-      // Falling back here would turn a rejected URL (for example, HTTP in
-      // HTTPS-only mode or a blocked SSRF target) into a successful response.
-      if (
-        error instanceof PreviewGeneratorError &&
-        error.type === ErrorType.VALIDATION_ERROR
-      ) {
-        throw error;
-      }
-
-      // If metadata extraction fails completely, use fallback
-      if (
-        finalOptions.fallback?.strategy === 'generate' ||
-        finalOptions.fallback?.strategy === 'auto'
-      ) {
-        const fallback = await createFallbackImageWithDetails(normalizedUrl, finalOptions);
-        const fallbackResult: GeneratedPreview = {
-          buffer: fallback.buffer,
-          format: 'jpeg',
-          dimensions: {
-            width: finalOptions.width || DEFAULT_DIMENSIONS.width,
-            height: finalOptions.height || DEFAULT_DIMENSIONS.height,
-          },
-          metadata: fallback.metadata,
-          template: fallback.template,
-          cached: false,
-        };
-        if (shouldCache) {
-          setCachedPreview(
-            normalizedUrl,
-            finalOptions,
-            fallbackResult,
-            FALLBACK_PREVIEW_CACHE_TTL_MS
-          );
-        }
-        return fallbackResult;
-      }
-      throw error;
-    }
-
-    const result = await renderPreviewFromMetadata(metadata, finalOptions);
-    if (shouldCache) {
-      setCachedPreview(normalizedUrl, finalOptions, result);
-    }
-    return result;
+    return await withPreviewCache(normalizedUrl, finalOptions, () =>
+      renderPreviewFromUrl(normalizedUrl, finalOptions)
+    );
   } catch (error) {
     if (error instanceof PreviewGeneratorError) {
       throw error;
@@ -434,20 +428,9 @@ export async function generatePreviewFromMetadataWithDetails(
     const metadata = normalizeMetadataForRendering(metadataInput, 'direct');
     const finalOptions = resolveRequestFonts(validatedOptions);
 
-    const shouldCache = finalOptions.cache === true;
-    const cacheKey = createMetadataPreviewCacheKey(metadata);
-    if (shouldCache) {
-      const cached = getCachedPreview(cacheKey, finalOptions);
-      if (cached) {
-        return { ...cached, cached: true };
-      }
-    }
-
-    const result = await renderPreviewFromMetadata(metadata, finalOptions);
-    if (shouldCache) {
-      setCachedPreview(cacheKey, finalOptions, result);
-    }
-    return result;
+    return await withPreviewCache(createMetadataPreviewCacheKey(metadata), finalOptions, () =>
+      renderPreviewFromMetadata(metadata, finalOptions)
+    );
   } catch (error) {
     if (error instanceof PreviewGeneratorError) {
       throw error;

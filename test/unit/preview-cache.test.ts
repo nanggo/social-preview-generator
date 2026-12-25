@@ -5,8 +5,12 @@ import {
   previewCache,
   stopCacheCleanup,
 } from '../../src/utils/cache';
-import { getCachedPreview, setCachedPreview } from '../../src/utils/preview-cache';
-import type { GeneratedPreview } from '../../src/types';
+import {
+  getCachedPreview,
+  setCachedPreview,
+  withPreviewCache,
+} from '../../src/utils/preview-cache';
+import type { GeneratedPreview, PreviewOptions } from '../../src/types';
 
 function preview(buffer: Buffer): GeneratedPreview {
   return {
@@ -82,5 +86,46 @@ describe('weighted preview cache', () => {
     expect(getCachedPreview('https://clone.example/', { cache: true })!.buffer.toString()).toBe(
       'original'
     );
+  });
+
+  it('does not leave an unhandled rejection when nobody joined a failed render', async () => {
+    const unhandledRejections: unknown[] = [];
+    const onUnhandledRejection = (reason: unknown) => {
+      unhandledRejections.push(reason);
+    };
+    process.on('unhandledRejection', onUnhandledRejection);
+
+    try {
+      const failure = new Error('render failed');
+      const url = 'https://failure.example/';
+      const options = { cache: true };
+      await expect(
+        withPreviewCache(url, options, () => Promise.reject(failure))
+      ).rejects.toBe(failure);
+      await new Promise(resolve => setImmediate(resolve));
+      expect(unhandledRejections).toEqual([]);
+
+      await expect(
+        withPreviewCache(url, options, async () => ({ preview: preview(Buffer.from('retry')) }))
+      ).resolves.toMatchObject({ buffer: Buffer.from('retry'), cached: false });
+    } finally {
+      process.off('unhandledRejection', onUnhandledRejection);
+    }
+  });
+
+  it('produces every time when no cache key can be computed', async () => {
+    const circular: Record<string, unknown> = {};
+    circular.self = circular;
+    const options = { cache: true, colors: circular } as PreviewOptions;
+    const produce = vi.fn(async () => ({ preview: preview(Buffer.from('uncacheable')) }));
+
+    const results = await Promise.all([
+      withPreviewCache('https://no-key.example/', options, produce),
+      withPreviewCache('https://no-key.example/', options, produce),
+    ]);
+
+    expect(produce).toHaveBeenCalledTimes(2);
+    expect(results.map(result => result.cached)).toEqual([false, false]);
+    expect(previewCache.size()).toBe(0);
   });
 });
