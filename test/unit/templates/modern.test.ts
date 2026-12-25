@@ -49,6 +49,19 @@ describe('Modern Template', () => {
       expect(textElements).toHaveLength(2); // Should wrap to 2 lines
     });
 
+    it('should wrap Japanese and Chinese text without spaces', () => {
+      const title = 'Next.jsで作る高速ブログ：画像の最適化からデプロイまで';
+      const description = '这是一篇关于网页性能的文章，介绍如何优化图片、字体和脚本，让页面在移动设备上更快地加载，并保持良好的阅读体验。';
+      const svg = generateModernOverlay({ ...mockMetadata, title, description }, 1200, 630, {});
+      const linesOf = (className: string): string[] =>
+        Array.from(svg.matchAll(new RegExp(`<text[^>]*class="${className}"[^>]*>([^<]*)`, 'g')), ([, line]) => line.trim());
+
+      expect(linesOf('title')).toHaveLength(2);
+      expect(linesOf('title').join('')).toBe(title);
+      expect(linesOf('description')).toHaveLength(2);
+      expect(linesOf('description').join('')).toBe(description);
+    });
+
     it('should handle missing description gracefully', () => {
       const noDescMetadata: ExtractedMetadata = {
         title: 'Test Title',
