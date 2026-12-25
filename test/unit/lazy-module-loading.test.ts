@@ -16,7 +16,7 @@ const { validateSvgContent } = require('./dist/utils/image-security.js');
 
 const metadata = { title: 'Title', description: 'Description', url: 'https://example.com/' };
 const loaded = () =>
-  ['axios', 'dompurify', 'jsdom', 'open-graph-scraper'].filter(name =>
+  ['axios', 'dompurify', 'jsdom', 'open-graph-scraper', 'parse5'].filter(name =>
     Object.keys(require.cache).some(file => file.includes(join('node_modules', name) + sep))
   );
 
@@ -118,10 +118,10 @@ describe('lazy module loading', () => {
       expect(run(PROBE)).toEqual({
         imported: [],
         rendered: [],
-        sanitizedSvg: ['dompurify', 'jsdom'],
-        requestedUrl: ['axios', 'dompurify', 'jsdom'],
+        sanitizedSvg: ['dompurify', 'jsdom', 'parse5'],
+        requestedUrl: ['axios', 'dompurify', 'jsdom', 'parse5'],
         extractedTitle: 'Stubbed page',
-        extractedUrl: ['axios', 'dompurify', 'jsdom', 'open-graph-scraper'],
+        extractedUrl: ['axios', 'dompurify', 'jsdom', 'open-graph-scraper', 'parse5'],
       });
     });
 

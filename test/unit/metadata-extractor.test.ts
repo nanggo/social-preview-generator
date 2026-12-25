@@ -362,6 +362,35 @@ describe('Metadata Extractor', () => {
       expect(result.locale).toBe('d'.repeat(10_000));
     });
 
+    it('should give the scraper only the parts of the page that it reads', async () => {
+      mockedAxios.get.mockResolvedValueOnce({
+        data: '<title>Title</title><table><div><img src="/a.png">text',
+      });
+      mockedOgs.mockResolvedValue({
+        error: false,
+        result: { ogTitle: 'Title', twitterTitle: 'Other title' },
+        html: '',
+        response: {} as any,
+      });
+
+      await extractMetadata('https://reduced.example/');
+
+      const html = '<html><head><title>Title</title></head><body><img src="/a.png"></body></html>';
+      expect(mockedOgs.mock.calls).toEqual([[{ html }], [{ html, onlyGetOpenGraphInfo: true }]]);
+      mockedOgs.mockReset();
+    });
+
+    it('should report pages that are too complex without scraping them', async () => {
+      const html = Array.from({ length: 20_000 }, (_, index) => `<b a${index}>`).join('');
+      mockedAxios.get.mockResolvedValueOnce({ data: html });
+
+      await expect(extractMetadata('https://complex.example/')).rejects.toMatchObject({
+        type: ErrorType.FETCH_ERROR,
+        message: 'HTML structure is too complex',
+      });
+      expect(mockedOgs).not.toHaveBeenCalled();
+    });
+
     it('should throw error for invalid URL', async () => {
       const invalidUrl = 'not-a-url';
 

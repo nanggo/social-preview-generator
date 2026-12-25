@@ -33,6 +33,7 @@ import {
 import { createSecurityPolicyError } from '../utils/security-policy-error';
 import { createSafeErrorDetails, getSafeUrlOrigin } from '../utils/network-diagnostics';
 import { decodeHtml } from '../utils/html-decoding';
+import { reduceHtml } from '../utils/html-reduction';
 import { isPrivateOrReservedIP } from '../utils/ip-validation';
 
 // Allowed MIME types for images
@@ -499,8 +500,9 @@ async function fetchOpenGraphData(
   // Phase 2: Parse OG data from fetched HTML
   // Note: ogs rejects calls with both `html` and `url` — only pass `html`
   try {
+    const reducedHtml = await reduceHtml(html);
     const { default: ogs } = await import('open-graph-scraper');
-    const { error, result } = await ogs({ html });
+    const { error, result } = await ogs({ html: reducedHtml });
 
     if (error) {
       throw new Error('Failed to parse Open Graph data');
@@ -517,7 +519,7 @@ async function fetchOpenGraphData(
       ))
     ) {
       const { result: declared, error: declarationError } = await ogs({
-        html,
+        html: reducedHtml,
         onlyGetOpenGraphInfo: true,
       });
       if (declarationError) throw new Error('Failed to parse Open Graph data');
@@ -538,6 +540,7 @@ async function fetchOpenGraphData(
 
     return { data: result, finalUrl };
   } catch (parseError) {
+    if (parseError instanceof PreviewGeneratorError) throw parseError;
     throw new PreviewGeneratorError(
       ErrorType.FETCH_ERROR,
       'Failed to parse metadata',
