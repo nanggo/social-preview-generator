@@ -160,6 +160,30 @@ async function runScenario(name, fixtureDirectory) {
       const [font] = await library.setupFonts(files, { family: CUSTOM_FAMILY });
       return renderEverything(library, sharp, font.family, {});
     }
+    case 'malformed-overlay': {
+      // Rejecting a malformed overlay must not initialize fontconfig, whether
+      // or not the overlay has a size that spares librsvg from measuring it.
+      const rejections = [];
+      for (const size of ['width="900" height="320"', '']) {
+        const overlay = `<svg xmlns="http://www.w3.org/2000/svg" ${size}><text y="70">한글 Text</svg>`;
+        rejections.push(
+          await expectRejection(() =>
+            library.generateImageWithTemplate(
+              { title: 'Title', url: 'https://example.com' },
+              {
+                name: 'malformed',
+                layout: { padding: 60 },
+                typography: { title: { fontSize: 48 } },
+                overlayGenerator: () => overlay,
+              },
+              {}
+            )
+          )
+        );
+      }
+      const [font] = await library.setupFonts(files);
+      return { rejections, ...(await renderEverything(library, sharp, font.family, {})) };
+    }
     case 'latin-only': {
       // A font without Hangul must still verify (through the Latin probe glyph).
       const latinFont = LATIN_SYSTEM_FONTS.find((file) => existsSync(file));
@@ -299,6 +323,14 @@ async function main() {
   assertSameDigests('early setup', await run('early'), reference);
   assertSameDigests('custom family', await run('early-custom-family'), reference);
 
+  const malformedOverlay = await run('malformed-overlay');
+  assert(
+    malformedOverlay.rejections.length === 2 &&
+      malformedOverlay.rejections.every(({ type }) => type === 'IMAGE_ERROR'),
+    `malformed-overlay: overlay was not rejected (${JSON.stringify(malformedOverlay.rejections)})`
+  );
+  assertSameDigests('setup after a malformed overlay', malformedOverlay, reference);
+
   const latinOnly = await run('latin-only');
   assert(
     latinOnly.skipped || latinOnly.fonts?.length === 1,
@@ -348,7 +380,7 @@ async function main() {
   );
 
   console.log(
-    'Font setup passed early, custom-family, late-setup, damaged-file, and inherited-configuration checks against the reference render.'
+    'Font setup passed early, custom-family, malformed-overlay, late-setup, damaged-file, and inherited-configuration checks against the reference render.'
   );
 }
 

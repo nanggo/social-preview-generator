@@ -3,7 +3,7 @@ import { escapeXml, wrapText } from '../utils';
 import { validateColor } from '../utils/validators';
 import { createCachedSVG } from '../utils/sharp-cache';
 import { isWellFormedSvg } from '../utils/image-security';
-import { beginFontAwareRender, hasFontAwareRenderStarted } from './font-setup';
+import { beginCheckedFontAwareRender } from './font-setup';
 import { SYSTEM_FONT_STACK, buildFontStack } from '../constants/fonts';
 
 /**
@@ -109,16 +109,18 @@ export async function generateDefaultOverlay(
 
 /**
  * Render overlay SVG to a buffer. This is where text rendering starts: until
- * the first render in a process, malformed SVG is rejected in JavaScript
- * first, so it does not commit the process to its current fonts.
+ * the first render in a process, malformed SVG is rejected before rendering,
+ * so it does not commit the process to its current fonts.
  */
 export async function renderOverlaySvg(overlaySvg: string, options: object): Promise<Buffer> {
   // Use cached SVG creation for better performance
   const overlayImage = await createCachedSVG(overlaySvg);
-  if (!hasFontAwareRenderStarted() && !isWellFormedSvg(overlaySvg)) {
+  const started = await beginCheckedFontAwareRender(options, () =>
+    isWellFormedSvg(overlaySvg, overlayImage)
+  );
+  if (!started) {
     throw new Error('Overlay SVG is not well-formed');
   }
-  beginFontAwareRender(options);
   return overlayImage.toBuffer();
 }
 
