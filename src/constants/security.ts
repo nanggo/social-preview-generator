@@ -206,6 +206,28 @@ export const DANGEROUS_UNICODE_CHARS = {
 export const ALLOWED_SVG_TAGS = [
   'svg', 'g', 'path', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon',
   'text', 'tspan', 'defs', 'linearGradient', 'radialGradient', 'stop', 'title', 'desc',
+  'pattern', 'a', 'switch',
+  
+  // Inert, but editors write it into ordinary files and a removed <meta...> tag rejects the SVG
+  'metadata',
+] as const;
+
+/**
+ * Unlisted SVG tags that are dropped but still searched for forbidden content: DOMPurify does not
+ * report what is inside an element it drops, and a script in a mask must still reject the SVG.
+ */
+export const SCREENED_SVG_TAGS = [
+  // References to these are stripped, so the definitions have no effect
+  'clipPath', 'mask', 'filter',
+  'feBlend', 'feColorMatrix', 'feComponentTransfer', 'feComposite', 'feConvolveMatrix',
+  'feDiffuseLighting', 'feDisplacementMap', 'feDistantLight', 'feDropShadow', 'feFlood',
+  'feFuncA', 'feFuncB', 'feFuncG', 'feFuncR', 'feGaussianBlur', 'feImage', 'feMerge',
+  'feMergeNode', 'feMorphology', 'feOffset', 'fePointLight', 'feSpecularLighting',
+  'feSpotLight', 'feTile', 'feTurbulence',
+  
+  // Obsolete or non-rendering
+  'altGlyph', 'altGlyphDef', 'altGlyphItem', 'animateColor', 'font', 'glyph', 'glyphRef',
+  'hkern', 'vkern', 'mpath', 'tref', 'view',
 ] as const;
 
 /** SVG tags forbidden for security (blacklist) */
@@ -225,8 +247,32 @@ export const FORBIDDEN_SVG_TAGS = [
   'style',
 ] as const;
 
+/** Allowed SVG attributes whose values must also match ALLOWED_SVG_URI_PATTERN */
+export const URI_CHECKED_SVG_ATTRIBUTES = [
+  // Paint (may contain url(...))
+  'fill', 'stroke', 'color',
+  
+  // Shape rendering
+  'fill-rule', 'clip-rule', 'paint-order', 'overflow', 'shape-rendering', 'vector-effect',
+  
+  // Gradient and pattern geometry
+  'fx', 'fy', 'fr', 'patternUnits', 'patternContentUnits', 'patternTransform',
+  
+  // Text layout
+  'baseline-shift', 'direction', 'writing-mode', 'font-stretch', 'font-variant',
+  'text-rendering', 'xml:space',
+  
+  // Language condition of <switch> children
+  'systemLanguage',
+  
+  // Document version (no effect, but nearly every editor writes it)
+  'version',
+] as const;
+
 /** SVG attributes allowed for security (whitelist) */
 export const ALLOWED_SVG_ATTRIBUTES = [
+  ...URI_CHECKED_SVG_ATTRIBUTES,
+  
   // Basic identification (safe)
   'id', 'class',
   
@@ -235,7 +281,7 @@ export const ALLOWED_SVG_ATTRIBUTES = [
   'width', 'height', 'd', 'points',
   
   // Safe styling attributes
-  'fill', 'stroke', 'stroke-width', 'stroke-dasharray', 'stroke-dashoffset',
+  'stroke-width', 'stroke-dasharray', 'stroke-dashoffset',
   'stroke-linecap', 'stroke-linejoin', 'stroke-miterlimit',
   'fill-opacity', 'stroke-opacity', 'opacity', 'visibility', 'display',
   
