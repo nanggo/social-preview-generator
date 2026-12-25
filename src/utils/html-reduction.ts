@@ -35,6 +35,7 @@ const META_FIELDS = new Map([
   ['og:title', 'ogTitle'],
   ['og:description', 'ogDescription'],
   ['og:site_name', 'ogSiteName'],
+  ['application-name', 'applicationName'],
   ['og:locale', 'ogLocale'],
   ['og:article:published_time', 'ogArticlePublishedTime'],
   ['twitter:title', 'twitterTitle'],

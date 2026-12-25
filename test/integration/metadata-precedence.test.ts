@@ -12,6 +12,20 @@ describe('metadata precedence with the real HTML parser', () => {
   afterEach(() => vi.restoreAllMocks());
 
   it.each([
+    ['', 'Example App'],
+    ['<meta name="twitter:site" content="@example">', '@example'],
+    ['<meta property="og:site_name" content="Example Site">', 'Example Site'],
+  ])('uses application-name after social site names (%s)', async (socialTag, siteName) => {
+    const html = `<head>${socialTag}<meta name="application-name" content="Example App"></head>`;
+    vi.spyOn(axios, 'get').mockResolvedValue({ data: html });
+    vi.spyOn(secureAgent, 'validateRequestSecurity')
+      .mockResolvedValue({ allowed: true, allowedIPs: [], blockedIPs: [] });
+
+    await expect(extractMetadata(`https://example.com/${encodeURIComponent(siteName)}`))
+      .resolves.toMatchObject({ siteName });
+  });
+
+  it.each([
     {
       name: 'empty duplicates leave populated metadata intact',
       tags: `<meta property="og:title" content="Article"><meta property="og:title" content="">
