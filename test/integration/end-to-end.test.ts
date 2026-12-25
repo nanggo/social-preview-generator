@@ -19,7 +19,6 @@ vi.mock('axios');
 vi.mock('open-graph-scraper');
 vi.mock('sharp');
 vi.mock('../../src/utils/enhanced-secure-agent', () => ({
-  getEnhancedSecureAgentForUrl: vi.fn(() => undefined),
   getEnhancedSecureHttpAgent: vi.fn(() => undefined),
   getEnhancedSecureHttpsAgent: vi.fn(() => undefined),
   validateRequestSecurity: vi.fn().mockResolvedValue({

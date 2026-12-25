@@ -23,14 +23,6 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return prototype === Object.prototype || prototype === null;
 }
 
-/**
- * Validates all preview options including dimensions, quality, and colors.
- */
-export function validateOptions(options: PreviewOptions): void {
-  // Use the centralized sanitization - this ensures all validation paths converge
-  sanitizeOptions(options);
-}
-
 // =============================================================================
 // BRAND TYPE VALIDATORS - Phase 1.5 Advanced Security
 // =============================================================================

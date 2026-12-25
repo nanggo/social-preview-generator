@@ -2,9 +2,6 @@ import {
   escapeXml,
   adjustBrightness,
   wrapText,
-  generateSvgGradient,
-  createSvgText,
-  truncateText,
 } from '../../../src/utils';
 
 describe('Utility Functions', () => {
@@ -218,104 +215,6 @@ describe('Utility Functions', () => {
           expect(line).not.toMatch(/^[」、！）・ょっー…]|[「（]$/u);
         }
       }
-    });
-  });
-
-  describe('generateSvgGradient', () => {
-    it('should generate linear gradient SVG', () => {
-      const colors = [
-        { offset: '0%', color: '#ff0000' },
-        { offset: '100%', color: '#0000ff' },
-      ];
-      
-      const result = generateSvgGradient('testGradient', colors);
-      
-      expect(result).toContain('<linearGradient id="testGradient"');
-      expect(result).toContain('stop-color:#ff0000');
-      expect(result).toContain('stop-color:#0000ff');
-      expect(result).toContain('offset="0%"');
-      expect(result).toContain('offset="100%"');
-    });
-
-    it('should handle vertical direction', () => {
-      const colors = [{ offset: '0%', color: '#000000' }];
-      const result = generateSvgGradient('verticalGrad', colors, 'vertical');
-      
-      expect(result).toContain('y2="100%"');
-    });
-
-    it('should handle opacity values', () => {
-      const colors = [
-        { offset: '0%', color: '#ff0000', opacity: 0.5 },
-      ];
-      
-      const result = generateSvgGradient('opacityGrad', colors);
-      expect(result).toContain('stop-opacity:0.5');
-    });
-  });
-
-  describe('createSvgText', () => {
-    it('should create SVG text element', () => {
-      const result = createSvgText('Hello World', 100, 200, 'title-class');
-      
-      expect(result).toContain('<text');
-      expect(result).toContain('x="100"');
-      expect(result).toContain('y="200"');
-      expect(result).toContain('class="title-class"');
-      expect(result).toContain('Hello World');
-      expect(result).toContain('</text>');
-    });
-
-    it('should escape XML in content', () => {
-      const result = createSvgText('Test <script>', 0, 0);
-      expect(result).toContain('Test &lt;script&gt;');
-    });
-
-    it('should handle additional attributes', () => {
-      const result = createSvgText('Text', 0, 0, 'class', {
-        'text-anchor': 'middle',
-        'font-size': 16,
-      });
-      
-      expect(result).toContain('text-anchor="middle"');
-      expect(result).toContain('font-size="16"');
-    });
-
-    it('should work without className', () => {
-      const result = createSvgText('Text', 50, 75);
-      expect(result).toContain('<text x="50" y="75"');
-      expect(result).not.toContain('class=');
-    });
-  });
-
-  describe('truncateText', () => {
-    it('should truncate long text', () => {
-      const text = 'This is a very long text that should be truncated';
-      const result = truncateText(text, 20);
-      
-      expect(result.length).toBe(20);
-      expect(result).toContain('...');
-    });
-
-    it('should not truncate short text', () => {
-      const text = 'Short text';
-      const result = truncateText(text, 20);
-      
-      expect(result).toBe(text);
-    });
-
-    it('should handle custom ellipsis', () => {
-      const text = 'Long text here';
-      const result = truncateText(text, 10, ' [more]');
-      
-      expect(result).toContain('[more]');
-    });
-
-    it('should handle edge case where max length equals text length', () => {
-      const text = 'Exact length';
-      const result = truncateText(text, text.length);
-      
-      expect(result).toBe(text);
     });
   });
 });

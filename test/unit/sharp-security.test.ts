@@ -6,12 +6,9 @@
 import { 
   initializeSharpSecurity, 
   validateImageBuffer, 
-  createSecureSharpInstance,
-  createSecureSharpWithCleanMetadata,
-  validateSharpLimits,
-  IMAGE_SECURITY_LIMITS
+  createSecureSharpInstance
 } from '../../src/utils/image-security';
-import { PreviewGeneratorError } from '../../src/types';
+import { ALLOWED_IMAGE_FORMATS } from '../../src/constants/security';
 import sharp from 'sharp';
 
 describe('Sharp Security Configuration - Enhanced', () => {
@@ -21,34 +18,9 @@ describe('Sharp Security Configuration - Enhanced', () => {
   });
 
   describe('Security limits validation', () => {
-    it('should enforce 64MP pixel limit', () => {
-      expect(IMAGE_SECURITY_LIMITS.MAX_INPUT_PIXELS).toBe(64 * 1024 * 1024);
-    });
-
-    it('should have processing timeout configured', () => {
-      expect(IMAGE_SECURITY_LIMITS.PROCESSING_TIMEOUT).toBe(30_000);
-    });
-
     it('should validate allowed formats whitelist', () => {
       const expectedFormats = ['jpeg', 'jpg', 'png', 'webp', 'gif', 'bmp', 'tiff'];
-      expect(IMAGE_SECURITY_LIMITS.ALLOWED_IMAGE_FORMATS).toEqual(expectedFormats);
-    });
-
-    it('should reject operations exceeding pixel limits', () => {
-      const width = 10000;
-      const height = 10000; // 100MP > 64MP limit
-      
-      expect(() => validateSharpLimits(width, height)).toThrow(PreviewGeneratorError);
-    });
-
-    it('should reject operations exceeding dimension limits', () => {
-      expect(() => validateSharpLimits(10000, 100)).toThrow(PreviewGeneratorError);
-      expect(() => validateSharpLimits(100, 10000)).toThrow(PreviewGeneratorError);
-    });
-
-    it('should allow operations within limits', () => {
-      expect(() => validateSharpLimits(1920, 1080)).not.toThrow();
-      expect(() => validateSharpLimits(4096, 4096)).not.toThrow();
+      expect([...ALLOWED_IMAGE_FORMATS]).toEqual(expectedFormats);
     });
   });
 
@@ -73,23 +45,6 @@ describe('Sharp Security Configuration - Enhanced', () => {
       const metadata = await instance.metadata();
       expect(metadata.width).toBe(100);
       expect(metadata.height).toBe(100);
-    });
-
-    it('should create instance with metadata cleaning', async () => {
-      const buffer = await createTestImageBuffer();
-      const instance = createSecureSharpWithCleanMetadata(buffer);
-      
-      expect(instance).toBeDefined();
-      
-      // Process and check that metadata is cleaned
-      const cleanedBuffer = await instance.png().toBuffer();
-      const cleanedMetadata = await sharp(cleanedBuffer).metadata();
-      
-      // Should have basic properties but no sensitive metadata
-      expect(cleanedMetadata.width).toBe(100);
-      expect(cleanedMetadata.height).toBe(100);
-      // Note: Sharp may still include some technical metadata, but it should be minimal
-      // Sharp strips metadata by default when not using withMetadata()
     });
 
     it('should handle sequential read for memory efficiency', async () => {
@@ -160,26 +115,6 @@ describe('Sharp Security Configuration - Enhanced', () => {
       // Should be able to create secure instance
       const instance = createSecureSharpInstance(largeBuffer);
       expect(instance).toBeDefined();
-    });
-
-    it('should reject pixel bomb attempts', async () => {
-      // Test with dimensions that would exceed our 64MP limit
-      const limit64MP = 64 * 1024 * 1024; // 67,108,864 pixels
-      const widthAtLimit = Math.floor(Math.sqrt(limit64MP)); // ~8192
-      const heightAtLimit = Math.floor(limit64MP / widthAtLimit);
-      
-      // This should be within the limit and should pass
-      expect(() => validateSharpLimits(widthAtLimit, heightAtLimit)).not.toThrow();
-      
-      // Test with dimensions that clearly exceed the limit
-      const width = 8193; // Just over 8192 dimension limit
-      const height = 8193;
-      expect(() => validateSharpLimits(width, height)).toThrow();
-      
-      // Test with dimensions that exceed pixel limit but not dimension limit
-      const width2 = 8000;
-      const height2 = 9000; // 72MP > 64MP
-      expect(() => validateSharpLimits(width2, height2)).toThrow();
     });
   });
 });

@@ -127,19 +127,3 @@ export const logImageFetchError = (url: string, error: Error): void => {
     error,
   });
 };
-
-export const logMetadataExtractionError = (url: string, error: Error): void => {
-  logger.warn(`Failed to extract metadata`, {
-    operation: 'metadata-extraction',
-    url,
-    error,
-  });
-};
-
-export const logTemplateError = (templateName: string, error: Error): void => {
-  logger.error(`Template generation failed`, {
-    operation: 'template-generation',
-    error,
-    metadata: { templateName },
-  });
-};

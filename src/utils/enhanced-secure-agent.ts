@@ -219,15 +219,13 @@ function createDNSLookupAbortContext(callerSignal?: AbortSignal): DNSLookupAbort
  */
 class SecureDNSCache {
   private cache = new Map<string, CachedDNSResult>();
-  private readonly defaultTTL = 5 * 60 * 1000; // 5 minutes
-  private readonly maxCacheSize = 1000;
-  private cleanupInterval: NodeJS.Timeout;
+  private readonly defaultTTL = SECURITY_CONFIG.DNS_CACHE_TTL;
+  private readonly maxCacheSize = SECURITY_CONFIG.MAX_DNS_CACHE_SIZE;
 
   constructor() {
     // Adaptive cleanup interval based on TTL (cleanup every TTL/10, min 10s, max 60s)
     const cleanupIntervalMs = Math.max(10000, Math.min(60000, this.defaultTTL / 10));
-    this.cleanupInterval = setInterval(() => this.cleanup(), cleanupIntervalMs);
-    this.cleanupInterval.unref();
+    setInterval(() => this.cleanup(), cleanupIntervalMs).unref();
   }
 
   /**
@@ -403,16 +401,6 @@ class SecureDNSCache {
    * Clear cached DNS entries without shutting down cleanup lifecycle.
    */
   clear(): void {
-    this.cache.clear();
-  }
-
-  /**
-   * Clear cache and cleanup
-   */
-  destroy(): void {
-    if (this.cleanupInterval) {
-      clearInterval(this.cleanupInterval);
-    }
     this.cache.clear();
   }
 }
@@ -886,14 +874,6 @@ export function getEnhancedSecureHttpsAgent(): https.Agent {
 }
 
 /**
- * Get appropriate enhanced secure agent based on protocol
- */
-export function getEnhancedSecureAgentForUrl(url: string): http.Agent | https.Agent {
-  const urlObj = new URL(url);
-  return urlObj.protocol === 'https:' ? getEnhancedSecureHttpsAgent() : getEnhancedSecureHttpAgent();
-}
-
-/**
  * DNS cache management functions
  */
 export function getDNSCacheStats() {
@@ -962,7 +942,3 @@ export const __testDNSLookupLimiter = process.env.NODE_ENV === 'test'
       }),
     }
   : undefined;
-
-// Export cleanup function for application-level resource management
-// Applications should call this during graceful shutdown
-export const cleanup = () => dnsCache.destroy();

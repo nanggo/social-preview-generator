@@ -1,5 +1,5 @@
 import { vi } from 'vitest';
-import { Logger, LogLevel, logger, logImageFetchError, logMetadataExtractionError } from '../../../src/utils/logger';
+import { Logger, LogLevel, logger, logImageFetchError } from '../../../src/utils/logger';
 
 // Mock console methods
 const mockConsole = {
@@ -133,17 +133,6 @@ describe('Logger', () => {
       expect(mockConsole.warn.mock.calls[0][0]).not.toContain('/image.jpg');
     });
 
-    it('should log metadata extraction errors correctly', () => {
-      const url = 'https://example.com';
-      const error = new Error('Extraction failed');
-      
-      logMetadataExtractionError(url, error);
-      
-      expect(mockConsole.warn).toHaveBeenCalledTimes(1);
-      expect(mockConsole.warn.mock.calls[0][0]).toContain('Failed to extract metadata');
-      expect(mockConsole.warn.mock.calls[0][0]).toContain('operation=metadata-extraction');
-      expect(mockConsole.warn.mock.calls[0][0]).toContain(url);
-    });
   });
 
   describe('Edge cases', () => {
