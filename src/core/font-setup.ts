@@ -43,6 +43,8 @@ type FontSetupPhase = 'idle' | 'setting-up' | 'ready' | 'failed';
 interface FontSetupState {
   phase: FontSetupPhase;
   renderStarted: boolean;
+  pendingChecks?: number;
+  lastCheck?: Promise<unknown>;
   requestKey?: string;
   pending?: Promise<readonly FontConfig[]>;
   defaults?: readonly FontConfig[];
@@ -446,7 +448,7 @@ export async function setupFonts(
   if (!isMainThread) {
     throw setupError(ErrorType.IMAGE_ERROR, 'setupFonts must be called from the main thread');
   }
-  if (state.renderStarted) {
+  if (state.renderStarted || state.pendingChecks) {
     throw setupError(
       ErrorType.IMAGE_ERROR,
       'setupFonts must be awaited before the first preview is generated'
@@ -509,13 +511,6 @@ export function resolveRequestFonts<T extends { fonts?: FontConfig[] }>(options:
 }
 
 /**
- * Whether this library has started rendering text in this process.
- */
-export function hasFontAwareRenderStarted(): boolean {
-  return getState().renderStarted;
-}
-
-/**
  * Mark the start of text rendering for a request. From here on a first setup
  * is no longer possible. A request whose fonts were resolved before setup ran
  * is rejected rather than rendered with stale fonts.
@@ -532,4 +527,40 @@ export function beginFontAwareRender(options: object): void {
     );
   }
   state.renderStarted = true;
+}
+
+/**
+ * Mark the start of text rendering, but until the first render in a process
+ * only if the check passes. Resolves to false, with setup still possible, when
+ * it does not. The check may itself initialize fonts, so it does not run while
+ * setup is pending and setup is refused until the check has finished.
+ *
+ * Checks run one at a time: malformed SVGs that fail in parallel can corrupt
+ * libxml2's error state and abort a process that has not rendered yet.
+ */
+export async function beginCheckedFontAwareRender(
+  options: object,
+  check: () => Promise<boolean>
+): Promise<boolean> {
+  const state = getState();
+  if (state.renderStarted) {
+    beginFontAwareRender(options);
+    return true;
+  }
+
+  assertSetupSettled(state);
+  state.pendingChecks = (state.pendingChecks ?? 0) + 1;
+  const turn = (state.lastCheck ?? Promise.resolve()).then(async () => {
+    if (!state.renderStarted && !(await check())) {
+      return false;
+    }
+    beginFontAwareRender(options);
+    return true;
+  });
+  state.lastCheck = turn.catch(() => undefined);
+  try {
+    return await turn;
+  } finally {
+    state.pendingChecks -= 1;
+  }
 }

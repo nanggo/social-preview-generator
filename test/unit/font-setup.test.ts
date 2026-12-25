@@ -3,6 +3,7 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import { vi } from 'vitest';
 import {
+  beginCheckedFontAwareRender,
   beginFontAwareRender,
   buildFontconfigXml,
   DEFAULT_SETUP_FONT_FAMILY,
@@ -428,8 +429,12 @@ describe('setupFonts', () => {
         return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"></svg>`;
       },
     };
-    const render = (options: PreviewOptions = {}) =>
-      generateImageWithTemplate(metadata, template, { width: 320, height: 200, ...options });
+    const render = (options: PreviewOptions = {}, overlaySvg?: string) =>
+      generateImageWithTemplate(
+        metadata,
+        overlaySvg === undefined ? template : { ...template, overlayGenerator: () => overlaySvg },
+        { width: 320, height: 200, ...options }
+      );
 
     beforeEach(() => {
       seenFonts.length = 0;
@@ -468,6 +473,86 @@ describe('setupFonts', () => {
         ErrorType.IMAGE_ERROR,
         'before the first preview is generated'
       );
+    });
+
+    it('should count an overlay that fails while it is measured as rendering', async () => {
+      // Without a size of its own, the SVG is measured by laying out its text.
+      const blank = '<svg xmlns="http://www.w3.org/2000/svg"><text> </text></svg>';
+      await expect(render({}, blank)).rejects.toBeInstanceOf(PreviewGeneratorError);
+
+      await expectSetupError(
+        setupFonts([regular]),
+        ErrorType.IMAGE_ERROR,
+        'before the first preview is generated'
+      );
+    });
+
+    it('should check first overlays one at a time and refuse setup until all are rejected', async () => {
+      const settle: Array<(wellFormed: boolean) => void> = [];
+      const check = () => new Promise<boolean>(resolve => settle.push(resolve));
+      const refused = () =>
+        expectSetupError(
+          setupFonts([regular]),
+          ErrorType.IMAGE_ERROR,
+          'before the first preview is generated'
+        );
+      const first = beginCheckedFontAwareRender({}, check);
+      const second = beginCheckedFontAwareRender({}, check);
+
+      await refused();
+      expect(settle).toHaveLength(1);
+      settle[0](false);
+      await expect(first).resolves.toBe(false);
+      await refused();
+      expect(settle).toHaveLength(2);
+      settle[1](false);
+      await expect(second).resolves.toBe(false);
+
+      await expect(setupFonts([regular])).resolves.toHaveLength(1);
+    });
+
+    it('should go on after a check that threw and stop checking once one passed', async () => {
+      const check = vi.fn().mockRejectedValueOnce(new Error('check failed')).mockResolvedValue(true);
+      const results = await Promise.allSettled(
+        Array.from({ length: 4 }, () => beginCheckedFontAwareRender({}, check))
+      );
+
+      expect(results.map(result => result.status)).toEqual([
+        'rejected',
+        'fulfilled',
+        'fulfilled',
+        'fulfilled',
+      ]);
+      expect(check).toHaveBeenCalledTimes(2);
+    });
+
+    it('should count rendering as started once one of two parallel overlays passes', async () => {
+      const malformed = render({}, '<svg><text>unclosed</svg>');
+      const wellFormed = render();
+
+      await expect(malformed).rejects.toBeInstanceOf(PreviewGeneratorError);
+      await expect(wellFormed).resolves.toBeInstanceOf(Buffer);
+      await expectSetupError(
+        setupFonts([regular]),
+        ErrorType.IMAGE_ERROR,
+        'before the first preview is generated'
+      );
+    });
+
+    it('should not check an overlay while setup is pending or after rendering began', async () => {
+      const check = vi.fn().mockResolvedValue(true);
+      const pending = setupFonts([regular]);
+
+      await expectSetupError(
+        beginCheckedFontAwareRender({}, check),
+        ErrorType.IMAGE_ERROR,
+        'still in progress'
+      );
+      await pending;
+      await render();
+      await expect(beginCheckedFontAwareRender({}, check)).resolves.toBe(true);
+
+      expect(check).not.toHaveBeenCalled();
     });
 
     it('should reject a first setup after rendering began', async () => {

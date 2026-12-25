@@ -5,8 +5,7 @@
 
 import sharp, { type ResizeOptions, type Sharp } from 'sharp';
 import { PreviewGeneratorError, ErrorType } from '../types';
-import { JSDOM } from 'jsdom';
-import DOMPurify, { type Config } from 'dompurify';
+import type { Config, DOMPurify } from 'dompurify';
 import * as os from 'os';
 import { getCachedMetadata, metadataCache } from './sharp-cache';
 import { logger } from './logger';
@@ -90,14 +89,19 @@ type NativeImport = (specifier: string) => Promise<unknown>;
 
 // Singleton JSDOM/DOMPurify instance to avoid expensive re-creation per call.
 // Periodically recreated to prevent JSDOM window memory accumulation in long-running processes.
-let cachedPurify: ReturnType<typeof DOMPurify> | null = null;
+let cachedPurify: DOMPurify | null = null;
 let purifyCallCount = 0;
 const PURIFY_RECREATE_THRESHOLD = 1000;
 
-function getDOMPurify(): ReturnType<typeof DOMPurify> {
+// Loaded on first use: jsdom takes most of the package's import time and memory.
+async function getDOMPurify(): Promise<DOMPurify> {
+  const { JSDOM } = await import('jsdom');
+  const { default: createDOMPurify } = await import('dompurify');
+
+  // No await below, so concurrent callers share one instance and its call count
   if (!cachedPurify || purifyCallCount >= PURIFY_RECREATE_THRESHOLD) {
     const window = new JSDOM('').window;
-    cachedPurify = DOMPurify(window);
+    cachedPurify = createDOMPurify(window);
     purifyCallCount = 0;
   }
   purifyCallCount++;
@@ -353,8 +357,9 @@ export async function validateSvgContent(svgBuffer: Buffer): Promise<Buffer> {
 
   try {
     // Use cached DOMPurify singleton for performance
-    const purify = getDOMPurify();
+    const purify = await getDOMPurify();
 
+    // Do not await between sanitize() and reading purify.removed: concurrent calls share it
     const cleanSvg = purify.sanitize(svgContent, SVG_SANITIZER_CONFIG);
 
     // Extract sanitization information from DOMPurify result, without the <body> wrapper that
@@ -457,15 +462,26 @@ export async function validateSvgContent(svgBuffer: Buffer): Promise<Buffer> {
 }
 
 /**
- * Check that generated SVG is well-formed XML without invoking the native
- * renderer (which would initialize fonts as a side effect).
+ * Check that generated SVG is well-formed XML by opening it without rendering.
+ * Malformed XML is rejected before any text is laid out. An SVG without its own
+ * size is measured, which does lay out text and initialize fonts.
  */
-export function isWellFormedSvg(svgContent: string): boolean {
+export async function isWellFormedSvg(svgContent: string, svgImage: Sharp): Promise<boolean> {
   try {
-    new JSDOM(svgContent, { contentType: 'image/svg+xml' }).window.close();
+    await svgImage.metadata();
     return true;
   } catch {
-    return false;
+    // Sharp also rejects well-formed SVG, for example over its pixel limit, and its
+    // message is unreliable while other images fail. Let an XML parser decide.
+    const { JSDOM } = await import('jsdom');
+    try {
+      // Encode like Sharp does, which replaces lone surrogates
+      const xml = Buffer.from(svgContent).toString();
+      new JSDOM(xml, { contentType: 'image/svg+xml' }).window.close();
+      return true;
+    } catch {
+      return false;
+    }
   }
 }
 

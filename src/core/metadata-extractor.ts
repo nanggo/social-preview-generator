@@ -3,8 +3,6 @@
  * Extracts Open Graph and Twitter Card metadata from URLs
  */
 
-import ogs from 'open-graph-scraper';
-import axios from 'axios';
 import crypto from 'node:crypto';
 import net from 'node:net';
 import { ExtractedMetadata, ErrorType, PreviewGeneratorError, SecurityOptions } from '../types';
@@ -449,6 +447,8 @@ async function fetchOpenGraphData(
   let html: string;
   let finalUrl: string;
   try {
+    // Loaded on first use, and before the request so that loading does not count against its deadline
+    const { default: axios } = await import('axios');
     const fetched = await runControlledNetworkRequest(
       requestTimeout,
       abortSignal,
@@ -499,6 +499,7 @@ async function fetchOpenGraphData(
   // Phase 2: Parse OG data from fetched HTML
   // Note: ogs rejects calls with both `html` and `url` — only pass `html`
   try {
+    const { default: ogs } = await import('open-graph-scraper');
     const { error, result } = await ogs({ html });
 
     if (error) {
@@ -674,6 +675,7 @@ export async function fetchImage(imageUrl: string, securityOptions?: SecurityOpt
       : BASE_ALLOWED_MIME_TYPES;
 
     const requestTimeout = securityOptions?.timeout || 12000;
+    const { default: axios } = await import('axios'); // Before the deadline starts
     const response = await runControlledNetworkRequest(
       requestTimeout,
       abortSignal,
