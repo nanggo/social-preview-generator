@@ -110,13 +110,6 @@ export function sanitizeControlChars(text: string): string {
   return sanitized.trim();
 }
 
-/**
- * Validate and sanitize text content.
- */
-export function sanitizeText(text: string): SanitizedText {
-  return validateTextInput(text, 'text');
-}
-
 function isSafeTextInput(text: string): boolean {
   // Check against dangerous HTML/Script patterns
   for (const pattern of DANGEROUS_HTML_PATTERNS) {

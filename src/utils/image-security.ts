@@ -16,7 +16,6 @@ import {
   MAX_FILE_SIZE,
   MAX_SVG_SIZE,
   MAX_DPI,
-  PROCESSING_TIMEOUT,
   ALLOWED_IMAGE_FORMATS,
   ALLOWED_SVG_TAGS,
   SCREENED_SVG_TAGS,
@@ -537,61 +536,3 @@ export function secureResize(
     ...options,
   });
 }
-
-/**
- * Create a Sharp instance with metadata removal for privacy and security
- */
-export function createSecureSharpWithCleanMetadata(imageBuffer: Buffer): Sharp {
-  return applySharpProcessingTimeout(sharp(imageBuffer, SHARP_SECURITY_CONFIG))
-    // Remove EXIF and other metadata by default - use empty metadata
-    .withMetadata({});
-}
-
-/**
- * Execute a Sharp operation with direct instance creation and clean metadata
- * Use this for one-shot operations that need automatic cleanup
- */
-export async function withSecureSharpCleanMetadata<T>(
-  imageBuffer: Buffer,
-  operation: (sharp: Sharp) => Promise<T>
-): Promise<T> {
-  const sharpInstance = applySharpProcessingTimeout(
-    sharp(imageBuffer, SHARP_SECURITY_CONFIG)
-  ).withMetadata({});
-  return await operation(sharpInstance);
-}
-
-/**
- * Validate Sharp processing limits before operations
- */
-export function validateSharpLimits(width: number, height: number): void {
-  const totalPixels = width * height;
-  
-  if (totalPixels > MAX_INPUT_PIXELS) {
-    throw new PreviewGeneratorError(
-      ErrorType.IMAGE_ERROR,
-      `Operation would exceed pixel limit: ${totalPixels} > ${MAX_INPUT_PIXELS}`
-    );
-  }
-  
-  if (width > MAX_IMAGE_WIDTH || height > MAX_IMAGE_HEIGHT) {
-    throw new PreviewGeneratorError(
-      ErrorType.IMAGE_ERROR,
-      `Dimensions exceed limits: ${width}x${height}. Max: ${MAX_IMAGE_WIDTH}x${MAX_IMAGE_HEIGHT}`
-    );
-  }
-}
-
-/**
- * Export security constants for use in other modules
- */
-export const IMAGE_SECURITY_LIMITS = {
-  MAX_INPUT_PIXELS,
-  MAX_IMAGE_WIDTH,
-  MAX_IMAGE_HEIGHT,
-  MAX_FILE_SIZE,
-  MAX_SVG_SIZE,
-  MAX_DPI,
-  PROCESSING_TIMEOUT,
-  ALLOWED_IMAGE_FORMATS: Array.from(ALLOWED_IMAGE_FORMATS),
-} as const;

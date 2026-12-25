@@ -1,4 +1,4 @@
-import { PreviewGeneratorError, ErrorType, SafeUrl } from '../../types';
+import { PreviewGeneratorError, ErrorType } from '../../types';
 import net from 'node:net';
 import {
   ALLOWED_PROTOCOLS,
@@ -7,7 +7,6 @@ import {
   DANGEROUS_HTML_PATTERNS,
   EXTENDED_ASCII_CONTROL_CHARS,
   MAX_URL_LENGTH,
-  SUSPICIOUS_URL_PARAMS,
 } from '../../constants/security';
 
 interface UrlValidationOptions {
@@ -139,37 +138,6 @@ export function validateUrlInput(url: string, options: UrlValidationOptions = {}
     }
     throw new PreviewGeneratorError(ErrorType.VALIDATION_ERROR, 'Invalid URL format');
   }
-}
-
-/**
- * Validate image URL with additional security checks.
- */
-export function validateImageUrl(imageUrl: string): string {
-  // First validate as regular URL
-  const validatedUrl = validateUrlInput(imageUrl);
-
-  // Additional checks specific to image URLs
-  const urlObj = new URL(validatedUrl);
-
-  // Check for suspicious query parameters
-  for (const param of SUSPICIOUS_URL_PARAMS) {
-    if (urlObj.searchParams.has(param)) {
-      throw new PreviewGeneratorError(
-        ErrorType.VALIDATION_ERROR,
-        `Image URL contains suspicious parameter: ${param}`
-      );
-    }
-  }
-
-  return validatedUrl;
-}
-
-/**
- * Validate and sanitize URL.
- */
-export function sanitizeUrl(url: string): SafeUrl {
-  const validated = validateImageUrl(url);
-  return validated as SafeUrl;
 }
 
 function isSafeUrlInput(url: string): boolean {

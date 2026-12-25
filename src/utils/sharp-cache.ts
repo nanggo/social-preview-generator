@@ -469,30 +469,3 @@ export function shutdownSharpCaches(): void {
   canvasCache.destroy();
   logger?.info?.('Sharp caches shut down');
 }
-
-// Cleanup handlers for graceful shutdown
-let shutdownHandlersRegistered = false;
-
-export function registerCacheShutdownHandlers(): void {
-  if (typeof process !== 'undefined' && !shutdownHandlersRegistered) {
-    process.on('SIGTERM', shutdownSharpCaches);
-    process.on('SIGINT', shutdownSharpCaches);
-    process.on('exit', shutdownSharpCaches);
-    shutdownHandlersRegistered = true;
-  }
-}
-
-export function unregisterCacheShutdownHandlers(): void {
-  if (typeof process !== 'undefined' && shutdownHandlersRegistered) {
-    process.removeListener('SIGTERM', shutdownSharpCaches);
-    process.removeListener('SIGINT', shutdownSharpCaches);
-    process.removeListener('exit', shutdownSharpCaches);
-    shutdownHandlersRegistered = false;
-  }
-}
-
-// Auto-register disabled by default to prevent side-effects in library usage
-// registerCacheShutdownHandlers(); // Opt-in: call manually if needed
-
-// Export for manual registration if needed
-export { registerCacheShutdownHandlers as enableCacheShutdownHandlers };

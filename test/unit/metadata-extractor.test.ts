@@ -11,7 +11,6 @@ vi.mock('axios');
 vi.mock('open-graph-scraper');
 vi.mock('../../src/utils/image-security');
 vi.mock('../../src/utils/enhanced-secure-agent', () => ({
-  getEnhancedSecureAgentForUrl: vi.fn(() => ({ kind: 'protocol-selected' })),
   getEnhancedSecureHttpAgent: vi.fn(() => ({ kind: 'http' })),
   getEnhancedSecureHttpsAgent: vi.fn(() => ({ kind: 'https' })),
   validateRequestSecurity: vi.fn().mockResolvedValue({

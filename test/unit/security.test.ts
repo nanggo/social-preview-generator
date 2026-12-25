@@ -2,7 +2,7 @@
  * Security validation tests
  */
 
-import { validateColor, validateUrlInput, validateTextInput, validateImageUrl } from '../../src/utils/validators';
+import { validateColor, validateUrlInput, validateTextInput } from '../../src/utils/validators';
 import { PreviewGeneratorError, ErrorType } from '../../src/types';
 
 describe('Security Validation Tests', () => {
@@ -256,41 +256,6 @@ describe('Security Validation Tests', () => {
         expect(() => validateTextInput(text)).not.toThrow();
         expect(validateTextInput(text)).toBe(text);
       });
-    });
-  });
-
-  describe('validateImageUrl security', () => {
-    it('should reject image URLs with suspicious parameters', () => {
-      const suspiciousImageUrls = [
-        'https://example.com/image.jpg?callback=alert',
-        'https://example.com/image.png?jsonp=malicious',
-        'https://example.com/image.gif?eval=function',
-        'https://example.com/image.webp?script=code',
-      ];
-
-      suspiciousImageUrls.forEach(url => {
-        expect(() => validateImageUrl(url)).toThrow(PreviewGeneratorError);
-      });
-    });
-
-    it('should accept safe image URLs', () => {
-      const safeImageUrls = [
-        'https://example.com/image.jpg',
-        'https://example.com/path/image.png',
-        'https://example.com/image.gif?width=100&height=100',
-        'https://example.com/image.webp?format=auto&quality=80',
-      ];
-
-      safeImageUrls.forEach(url => {
-        expect(() => validateImageUrl(url)).not.toThrow();
-        expect(validateImageUrl(url)).toBe(url);
-      });
-    });
-
-    it('should inherit URL validation security checks', () => {
-      // Should reject dangerous protocols even for image URLs
-      expect(() => validateImageUrl('javascript:alert(1)')).toThrow(PreviewGeneratorError);
-      expect(() => validateImageUrl('data:image/png,malicious')).toThrow(PreviewGeneratorError);
     });
   });
 

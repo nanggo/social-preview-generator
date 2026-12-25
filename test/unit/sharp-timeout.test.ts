@@ -24,9 +24,7 @@ vi.mock('sharp', () => ({ default: sharpMockState.sharp }));
 
 import {
   createSecureSharpInstance,
-  createSecureSharpWithCleanMetadata,
   withSecureSharp,
-  withSecureSharpCleanMetadata,
 } from '../../src/utils/image-security';
 import {
   clearAllCaches,
@@ -57,10 +55,8 @@ describe('native Sharp processing timeout', () => {
 
     createSecureSharpInstance(buffer);
     await withSecureSharp(buffer, async (instance) => instance);
-    createSecureSharpWithCleanMetadata(buffer);
-    await withSecureSharpCleanMetadata(buffer, async (instance) => instance);
 
-    expect(sharpMockState.instances).toHaveLength(4);
+    expect(sharpMockState.instances).toHaveLength(2);
     expectNativeTimeoutOnEveryCreatedInstance();
   });
 

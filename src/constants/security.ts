@@ -346,18 +346,6 @@ export const SHARP_SECURITY_CONFIG = {
 } as const;
 
 // =============================================================================
-// URL VALIDATION CONSTANTS
-// =============================================================================
-
-/** Suspicious URL query parameters */
-export const SUSPICIOUS_URL_PARAMS = [
-  'callback',
-  'jsonp',
-  'eval',
-  'script',
-] as const;
-
-// =============================================================================
 // NETWORK/CONNECTION SECURITY CONSTANTS
 // =============================================================================
 
@@ -403,40 +391,3 @@ export const QUALITY_LIMITS = {
 
 /** Template validation */
 export const ALLOWED_TEMPLATES = ['modern', 'classic', 'minimal', 'article'] as const;
-
-// =============================================================================
-// SECURITY EXPORT
-// =============================================================================
-
-/** Combined security limits for easy access */
-export const SECURITY_LIMITS = {
-  // Network
-  MAX_URL_LENGTH,
-  ALLOWED_PROTOCOLS,
-  BLOCKED_PROTOCOLS,
-  
-  // Images
-  MAX_INPUT_PIXELS,
-  MAX_IMAGE_WIDTH,
-  MAX_IMAGE_HEIGHT,
-  MAX_FILE_SIZE,
-  MAX_SVG_SIZE,
-  MAX_DPI,
-  PROCESSING_TIMEOUT,
-  ALLOWED_IMAGE_FORMATS: Array.from(ALLOWED_IMAGE_FORMATS),
-  
-  // Text
-  MAX_TEXT_LENGTH,
-  MAX_COLOR_LENGTH,
-  
-  // Templates
-  ALLOWED_TEMPLATES: [...ALLOWED_TEMPLATES],
-  
-  // Dimensions
-  ...DIMENSION_LIMITS,
-  
-  // Quality
-  ...QUALITY_LIMITS,
-} as const;
-
-export type SecurityLimits = typeof SECURITY_LIMITS;
