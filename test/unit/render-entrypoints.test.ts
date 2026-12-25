@@ -73,6 +73,7 @@ import {
   PreviewGeneratorError,
   type ExtractedMetadata,
   type PreviewMetadataInput,
+  type PreviewOptions,
   type TemplateConfig,
 } from '../../src/types';
 import { createSecurityPolicyError } from '../../src/utils/security-policy-error';
@@ -412,4 +413,164 @@ describe('render limiter entrypoints', () => {
     expect(serialized).not.toContain(secret);
   });
 
+  describe('with cache: true', () => {
+    const photoMetadata: ExtractedMetadata = {
+      ...metadata,
+      image: 'https://example.com/photo.jpg',
+    };
+    const entrypoints = [
+      [
+        'generatePreviewWithDetails',
+        (options: PreviewOptions) => generatePreviewWithDetails(photoMetadata.url, options),
+      ],
+      [
+        'generatePreviewFromMetadataWithDetails',
+        (options: PreviewOptions) => generatePreviewFromMetadataWithDetails(photoMetadata, options),
+      ],
+    ] as const;
+
+    beforeEach(() => {
+      renderMocks.extractMetadata.mockResolvedValue({ ...photoMetadata });
+      // An earlier test leaves an unused once-rejection that clearAllMocks keeps.
+      renderMocks.fetchImage.mockReset().mockResolvedValue(Buffer.from('image'));
+    });
+
+    it.each(entrypoints)(
+      'renders identical simultaneous %s calls once with independent results',
+      async (_name, generate) => {
+        const results = await Promise.all(
+          Array.from({ length: 60 }, () => generate({ cache: true }))
+        );
+
+        expect(renderMocks.fetchImage).toHaveBeenCalledOnce();
+        expect(renderMocks.withRenderSlot).toHaveBeenCalledOnce();
+        expect(results.every(result => result.cached === false)).toBe(true);
+
+        for (const result of results.slice(0, -1)) {
+          result.buffer.fill(0);
+          result.dimensions.width = 1;
+          result.metadata.title = 'mutated';
+        }
+        const untouched = {
+          buffer: Buffer.from('rendered'),
+          dimensions: { width: 1200, height: 630 },
+          metadata: photoMetadata,
+        };
+        expect(results.at(-1)).toMatchObject(untouched);
+        await expect(generate({ cache: true })).resolves.toMatchObject({
+          ...untouched,
+          cached: true,
+        });
+      }
+    );
+
+    it.each(entrypoints)(
+      'shares a failed %s render and renders again on the next call',
+      async (_name, generate) => {
+        renderMocks.fetchImage.mockRejectedValueOnce(
+          createSecurityPolicyError('Image redirect blocked by HTTPS-only mode')
+        );
+
+        const results = await Promise.allSettled([
+          generate({ cache: true }),
+          generate({ cache: true }),
+          generate({ cache: true }),
+        ]);
+        expect(results).toEqual(
+          Array(3).fill({
+            status: 'rejected',
+            reason: expect.objectContaining({ type: ErrorType.VALIDATION_ERROR }),
+          })
+        );
+        expect(renderMocks.fetchImage).toHaveBeenCalledOnce();
+
+        await expect(generate({ cache: true })).resolves.toMatchObject({ cached: false });
+        expect(renderMocks.fetchImage).toHaveBeenCalledTimes(2);
+      }
+    );
+
+    it.each(entrypoints)(
+      'does not share %s renders between different options or uncached calls',
+      async (_name, generate) => {
+        await Promise.all([
+          generate({ cache: true }),
+          generate({ cache: true, quality: 80 }),
+          generate({ cache: false }),
+          generate({ cache: false }),
+        ]);
+
+        expect(renderMocks.fetchImage).toHaveBeenCalledTimes(4);
+        expect(renderMocks.withRenderSlot).toHaveBeenCalledTimes(4);
+      }
+    );
+
+    describe('lifetime', () => {
+      const FALLBACK_TTL_MS = 30_000;
+      const DEFAULT_TTL_MS = 5 * 60 * 1000;
+
+      beforeEach(() => {
+        vi.useFakeTimers({ toFake: ['Date'] });
+      });
+      afterEach(() => {
+        vi.useRealTimers();
+      });
+
+      it.each(entrypoints)(
+        'retries a photo lost by %s after 30 seconds',
+        async (_name, generate) => {
+          renderMocks.fetchImage.mockRejectedValueOnce(new Error('temporary download failure'));
+
+          const withoutPhoto = await generate({ cache: true });
+          expect(withoutPhoto.metadata.image).toBeUndefined();
+
+          vi.advanceTimersByTime(FALLBACK_TTL_MS);
+          await expect(generate({ cache: true })).resolves.toMatchObject({ cached: true });
+
+          vi.advanceTimersByTime(1);
+          const withPhoto = await generate({ cache: true });
+          expect(withPhoto).toMatchObject({ cached: false, metadata: photoMetadata });
+
+          vi.advanceTimersByTime(FALLBACK_TTL_MS + 1);
+          await expect(generate({ cache: true })).resolves.toMatchObject({ cached: true });
+        }
+      );
+
+      it.each([
+        ['a rendered photo', photoMetadata, 'modern'],
+        ['a template that never uses photos', photoMetadata, 'minimal'],
+        ['metadata without a photo', metadata, 'modern'],
+      ] as const)('keeps %s for the default lifetime', async (_name, input, templateName) => {
+        const options = { cache: true, template: templateName };
+        await generatePreviewFromMetadataWithDetails(input, options);
+
+        vi.advanceTimersByTime(DEFAULT_TTL_MS);
+        await expect(
+          generatePreviewFromMetadataWithDetails(input, options)
+        ).resolves.toMatchObject({ cached: true });
+
+        vi.advanceTimersByTime(1);
+        await expect(
+          generatePreviewFromMetadataWithDetails(input, options)
+        ).resolves.toMatchObject({ cached: false });
+      });
+
+      it('keeps the metadata-failure fallback for 30 seconds', async () => {
+        const options: PreviewOptions = { cache: true, fallback: { strategy: 'generate' } };
+        renderMocks.extractMetadata.mockRejectedValueOnce(new Error('metadata unavailable'));
+        await generatePreviewWithDetails(metadata.url, options);
+
+        vi.advanceTimersByTime(FALLBACK_TTL_MS);
+        await expect(generatePreviewWithDetails(metadata.url, options)).resolves.toMatchObject({
+          cached: true,
+          template: 'fallback',
+        });
+
+        vi.advanceTimersByTime(1);
+        await expect(generatePreviewWithDetails(metadata.url, options)).resolves.toMatchObject({
+          cached: false,
+          template: 'modern',
+        });
+      });
+    });
+  });
 });
