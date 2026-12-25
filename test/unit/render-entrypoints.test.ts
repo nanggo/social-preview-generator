@@ -64,7 +64,7 @@ import {
   generatePreviewFromMetadataWithDetails,
   generatePreviewWithDetails,
 } from '../../src/index';
-import { createFallbackImage, generateImage } from '../../src/core/image-generator';
+import { createFallbackImage, renderImage } from '../../src/core/image-generator';
 import { clearAllCaches } from '../../src/utils/sharp-cache';
 import { previewCache, stopCacheCleanup } from '../../src/utils/cache';
 import { setCachedPreview } from '../../src/utils/preview-cache';
@@ -77,6 +77,7 @@ import {
   type TemplateConfig,
 } from '../../src/types';
 import { createSecurityPolicyError } from '../../src/utils/security-policy-error';
+import { sanitizeOptions } from '../../src/utils/validators';
 
 const metadata: ExtractedMetadata = {
   title: 'Limiter test',
@@ -132,7 +133,7 @@ describe('render limiter entrypoints', () => {
     ['generateImageWithTemplate', () => generateImageWithTemplate(metadata, template, {})],
     ['generatePreviewFromMetadata delegate', () => generatePreviewFromMetadata(metadata)],
     ['generatePreview delegate', () => generatePreview(metadata.url)],
-    ['core generateImage', () => generateImage(metadata, template)],
+    ['core renderImage', () => renderImage(metadata, template, sanitizeOptions({}))],
     ['fallback delegate', () => createFallbackImage(metadata.url)],
   ] as const)('acquires exactly once for %s', async (_name, render) => {
     await render();
@@ -146,6 +147,16 @@ describe('render limiter entrypoints', () => {
     await generatePreviewWithDetails(metadata.url, { fallback: { strategy: 'generate' } });
 
     expect(renderMocks.withRenderSlot).toHaveBeenCalledOnce();
+  });
+
+  it('reports a full render queue from the URL fallback render path', async () => {
+    const queueFull = new PreviewGeneratorError(ErrorType.IMAGE_ERROR, 'Render queue is full');
+    renderMocks.extractMetadata.mockRejectedValueOnce(new Error('metadata unavailable'));
+    renderMocks.withRenderSlot.mockRejectedValueOnce(queueFull);
+
+    await expect(
+      generatePreviewWithDetails(metadata.url, { fallback: { strategy: 'generate' } })
+    ).rejects.toBe(queueFull);
   });
 
   it('does not acquire a render slot for a preview cache hit', async () => {
@@ -204,9 +215,10 @@ describe('render limiter entrypoints', () => {
     [
       'core renderer',
       () =>
-        generateImage(
+        renderImage(
           { ...metadata, image: 'https://example.com/background.jpg' },
-          backgroundTemplate
+          backgroundTemplate,
+          sanitizeOptions({})
         ),
     ],
   ] as const)('does not acquire a render slot while %s waits for image fetch', async (_name, render) => {

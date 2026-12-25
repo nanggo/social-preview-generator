@@ -4,11 +4,11 @@ import {
   SanitizedOptions,
   TemplateConfig,
 } from '../types';
-import { createTransparentCanvas } from '../utils/validators';
+import { createTransparentCanvas, validateColor } from '../utils/validators';
+import { createCachedCanvas } from '../utils/sharp-cache';
 import { logImageFetchError } from '../utils/logger';
 import { createSecureSharpInstance, secureResize, withSecureSharp } from '../utils/image-security';
 import { fetchImage } from './metadata-extractor';
-import { createBlankCanvas } from './image-generator';
 import { isSecurityPolicyError } from '../utils/security-policy-error';
 import { isSharpProcessingTimeout } from '../utils/sharp-timeout';
 
@@ -146,4 +146,26 @@ export async function processImageForTemplate(
       usedBackgroundImage: false,
     };
   }
+}
+
+/**
+ * Create blank canvas with gradient background
+ * Uses caching for better performance with repeated requests
+ */
+async function createBlankCanvas(
+  width: number,
+  height: number,
+  options: SanitizedOptions
+): Promise<Sharp> {
+  // Validate colors before using them in SVG
+  const backgroundColor = validateColor(options.colors?.background || '#1a1a2e');
+  const accentColor = validateColor(options.colors?.accent || '#16213e');
+
+  // Use cached canvas creation for performance
+  return createCachedCanvas(width, height, {
+    colors: {
+      background: backgroundColor,
+      accent: accentColor
+    }
+  });
 }

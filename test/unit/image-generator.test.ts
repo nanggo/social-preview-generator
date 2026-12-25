@@ -1,6 +1,6 @@
 import { vi } from 'vitest';
-import { generateImage, createFallbackImage, DEFAULT_DIMENSIONS } from '../../src/core/image-generator';
-import { ExtractedMetadata, PreviewOptions } from '../../src/types';
+import { createFallbackImage, DEFAULT_DIMENSIONS } from '../../src/core/image-generator';
+import { ErrorType, PreviewOptions } from '../../src/types';
 import sharp from 'sharp';
 
 vi.mock('sharp');
@@ -111,6 +111,13 @@ describe('Image Generator', () => {
       const options: PreviewOptions = {};
 
       await expect(createFallbackImage(url, options)).rejects.toThrow();
+    });
+
+    it('should wrap errors that are not preview errors', async () => {
+      await expect(createFallbackImage('not a url')).rejects.toMatchObject({
+        type: ErrorType.IMAGE_ERROR,
+        message: 'Failed to create fallback image',
+      });
     });
   });
 });

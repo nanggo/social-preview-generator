@@ -14,28 +14,22 @@ import {
   PreviewGeneratorError,
 } from './types';
 import { extractMetadata, validateMetadata, applyFallbacks } from './core/metadata-extractor';
-import { createFallbackImageWithDetails, DEFAULT_DIMENSIONS } from './core/image-generator';
+import {
+  createFallbackImageWithDetails,
+  DEFAULT_DIMENSIONS,
+  renderImage,
+} from './core/image-generator';
 import { templates } from './templates/registry';
 import {
-  validateDimensions,
   normalizeMetadataForRendering,
   sanitizeOptions,
   validateTemplateConfig,
   validateUrlInput,
 } from './utils/validators';
 import { initializeSharpSecurity } from './utils/image-security';
-import { generateDefaultOverlay, renderOverlaySvg } from './core/overlay-generator';
-import { beginFontAwareRender, resolveRequestFonts } from './core/font-setup';
-import {
-  prepareImageForTemplate,
-  processImageForTemplate,
-  type PreparedTemplateImage,
-  type ProcessedTemplateImage,
-} from './core/template-image-processing';
+import { resolveRequestFonts } from './core/font-setup';
 import { withPreviewCache, type ProducedPreview } from './utils/preview-cache';
 import { startCacheCleanup, isCacheCleanupRunning } from './utils/cache';
-import { withPreparedRenderSlot, withRenderSlot } from './utils/render-limiter';
-import { isSharpProcessingTimeout } from './utils/sharp-timeout';
 import { createSafeErrorDetails } from './utils/network-diagnostics';
 
 // Initialize Sharp security settings (no side-effect timers at import time)
@@ -99,7 +93,7 @@ async function renderPreviewFromMetadata(
   finalOptions: SanitizedOptions
 ): Promise<ProducedPreview> {
   const template = validateTemplateConfig(getTemplate(finalOptions.template));
-  const rendered = await generateImageWithSanitizedOptions(metadata, template, finalOptions);
+  const rendered = await renderImage(metadata, template, finalOptions);
   // The renderer drops metadata.image only when the photo could not be used.
   const lostImage = Boolean(metadata.image) && !rendered.effectiveMetadata.image;
   return {
@@ -199,182 +193,12 @@ export async function generateImageWithTemplate(
   const normalizedMetadata = normalizeMetadataForRendering(metadata, 'custom');
   const validatedTemplate = validateTemplateConfig(template);
   const sanitizedOptions = resolveRequestFonts(validatedOptions);
-  const rendered = await generateImageWithSanitizedOptions(
+  const rendered = await renderImage(
     normalizedMetadata,
     validatedTemplate,
     sanitizedOptions
   );
   return rendered.buffer;
-}
-
-interface RenderedImage {
-  buffer: Buffer;
-  effectiveMetadata: ExtractedMetadata;
-}
-
-async function createOverlayBuffer(
-  effectiveMetadata: ExtractedMetadata,
-  template: TemplateConfig,
-  width: number,
-  height: number,
-  sanitizedOptions: SanitizedOptions
-): Promise<Buffer> {
-  if (template.overlayGenerator) {
-    let overlaySvg: string;
-    try {
-      const overlayResult: unknown = template.overlayGenerator(
-        effectiveMetadata,
-        width,
-        height,
-        sanitizedOptions,
-        template
-      );
-      const resultType = typeof overlayResult;
-      if (
-        (resultType === 'object' && overlayResult !== null) ||
-        resultType === 'function'
-      ) {
-        const then = (overlayResult as { then?: unknown }).then;
-        if (typeof then === 'function') {
-          // The public callback contract is synchronous. Consume rejected
-          // thenables immediately so a JavaScript caller cannot turn invalid
-          // callback output into an unhandled rejection containing secrets.
-          void Promise.resolve(overlayResult).catch(() => undefined);
-          throw new Error('Asynchronous overlay generators are not supported');
-        }
-      }
-      overlaySvg = overlayResult as string;
-    } catch {
-      // Caller callbacks are trusted code, but their exceptions may contain
-      // secrets or attacker-derived metadata. Do not preserve any fields.
-      throw new PreviewGeneratorError(
-        ErrorType.IMAGE_ERROR,
-        'Failed to generate image with template'
-      );
-    }
-    // Materialize custom SVG overlays before entering the background-image
-    // retry path. Otherwise Sharp can defer an SVG parse error until the final
-    // composite and incorrectly classify it as a failed background image.
-    return renderOverlaySvg(overlaySvg, sanitizedOptions);
-  }
-
-  return generateDefaultOverlay(effectiveMetadata, template, width, height, sanitizedOptions);
-}
-
-function renderProcessedImage(
-  processedImage: ProcessedTemplateImage,
-  overlayBuffer: Buffer,
-  quality: number
-): Promise<Buffer> {
-  return processedImage.baseImage
-    .composite([
-      {
-        input: overlayBuffer,
-        top: 0,
-        left: 0,
-      },
-    ])
-    .jpeg({
-      quality,
-      progressive: true,
-      mozjpeg: true,
-    })
-    .toBuffer();
-}
-
-/**
- * Internal image generation with pre-validated options (skips redundant validation)
- */
-async function generateImageWithSanitizedOptions(
-  metadata: ExtractedMetadata,
-  template: TemplateConfig,
-  sanitizedOptions: SanitizedOptions
-): Promise<RenderedImage> {
-  const width = sanitizedOptions.width || DEFAULT_DIMENSIONS.width;
-  const height = sanitizedOptions.height || DEFAULT_DIMENSIONS.height;
-  const quality = sanitizedOptions.quality || 90;
-
-  const renderPreparedImage = async (
-    preparedImage: PreparedTemplateImage
-  ): Promise<RenderedImage> => {
-    try {
-      validateDimensions(width, height);
-      if (preparedImage.imageBuffer) {
-        // A background image can itself contain text (SVG).
-        beginFontAwareRender(sanitizedOptions);
-      }
-
-      let processedImage = await processImageForTemplate(
-        preparedImage,
-        template,
-        width,
-        height,
-        sanitizedOptions
-      );
-      let overlayBuffer = await createOverlayBuffer(
-        processedImage.effectiveMetadata,
-        template,
-        width,
-        height,
-        sanitizedOptions
-      );
-
-      let finalImage: Buffer;
-      try {
-        finalImage = await renderProcessedImage(processedImage, overlayBuffer, quality);
-      } catch (processingError) {
-        if (!processedImage.usedBackgroundImage || isSharpProcessingTimeout(processingError)) {
-          throw processingError;
-        }
-
-        // Sharp evaluates image pipelines lazily, so decoding/resizing can fail
-        // only while producing the final buffer. Retry once with the same
-        // metadata minus the failed background image. Native Sharp timeouts are
-        // never retried because doing so doubles work after resource exhaustion.
-        processedImage = await processImageForTemplate(
-          {
-            effectiveMetadata: { ...processedImage.effectiveMetadata, image: undefined },
-          },
-          template,
-          width,
-          height,
-          sanitizedOptions
-        );
-        overlayBuffer = await createOverlayBuffer(
-          processedImage.effectiveMetadata,
-          template,
-          width,
-          height,
-          sanitizedOptions
-        );
-        finalImage = await renderProcessedImage(processedImage, overlayBuffer, quality);
-      }
-
-      return {
-        buffer: finalImage,
-        effectiveMetadata: processedImage.effectiveMetadata,
-      };
-    } catch (error) {
-      if (error instanceof PreviewGeneratorError) {
-        throw error;
-      }
-      throw new PreviewGeneratorError(
-        ErrorType.IMAGE_ERROR,
-        'Failed to generate image with template',
-        createSafeErrorDetails(error)
-      );
-    }
-  };
-
-  if (template.layout.imagePosition !== 'none' && metadata.image) {
-    return withPreparedRenderSlot(
-      () => prepareImageForTemplate(metadata, template, sanitizedOptions),
-      renderPreparedImage
-    );
-  }
-
-  const preparedImage = await prepareImageForTemplate(metadata, template, sanitizedOptions);
-  return withRenderSlot(() => renderPreparedImage(preparedImage));
 }
 
 /**
