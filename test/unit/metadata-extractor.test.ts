@@ -427,6 +427,11 @@ describe('Metadata Extractor', () => {
       expect(mockedAxios.get).toHaveBeenCalledWith(
         `${testUrl}`,
         expect.objectContaining({
+          responseType: 'arraybuffer',
+          timeout: 8000,
+          maxRedirects: 3,
+          maxContentLength: 1024 * 1024,
+          maxBodyLength: 1024 * 1024,
           proxy: false,
           httpAgent: { kind: 'http' },
           httpsAgent: { kind: 'https' },

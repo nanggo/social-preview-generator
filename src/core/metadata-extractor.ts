@@ -34,6 +34,7 @@ import {
 } from '../utils/network-request-control';
 import { createSecurityPolicyError } from '../utils/security-policy-error';
 import { createSafeErrorDetails, getSafeUrlOrigin } from '../utils/network-diagnostics';
+import { decodeHtml } from '../utils/html-decoding';
 import { isPrivateOrReservedIP } from '../utils/ip-validation';
 
 // Allowed MIME types for images
@@ -434,7 +435,7 @@ async function fetchOpenGraphData(
       'User-Agent': 'Mozilla/5.0 (compatible; SocialPreviewBot/1.0)',
       Accept: 'text/html,application/xhtml+xml',
     },
-    responseType: 'text' as const,
+    responseType: 'arraybuffer' as const,
     timeout: requestTimeout,
     maxRedirects: securityOptions?.maxRedirects ?? 3,
     maxContentLength: 1 * 1024 * 1024,
@@ -469,11 +470,17 @@ async function fetchOpenGraphData(
       }
     );
 
-    if (typeof fetched.response.data !== 'string') {
-      throw new Error('Expected HTML response but received non-string data');
+    const { data, headers } = fetched.response;
+    const body = data instanceof ArrayBuffer ? new Uint8Array(data) : data;
+    if (body instanceof Uint8Array) {
+      html = decodeHtml(body, headers?.['content-type']);
+    } else if (typeof body === 'string') {
+      // A custom axios adapter or interceptor may already have decoded the body
+      html = body;
+    } else {
+      throw new Error('Expected HTML response but received neither text nor bytes');
     }
 
-    html = fetched.response.data;
     finalUrl = fetched.finalUrl;
   } catch (fetchError) {
     const validationError = findValidationError(fetchError);
