@@ -7,7 +7,7 @@ import { TemplateConfig, PreviewOptions, ExtractedMetadata } from '../types';
 import { escapeXml, wrapText, adjustBrightness } from '../utils';
 import { validateColor } from '../utils/validators';
 import { SERIF_FONT_STACK, SYSTEM_FONT_STACK, buildFontStack } from '../constants/fonts';
-import { createSvgStyleCdata } from './shared';
+import { createBoxFilterRegion, createSvgStyleCdata } from './shared';
 
 /**
  * Classic template configuration
@@ -114,6 +114,12 @@ export function generateClassicOverlay(
   const contentStartY = headerHeight + padding;
   const titleStartY = contentStartY + titleFontSize;
   const descStartY = titleStartY + titleLines.length * titleFontSize * titleLineHeight + 20;
+  const contentBox = {
+    x: padding - 10,
+    y: headerHeight,
+    width: contentWidth + 20,
+    height: height - headerHeight - padding,
+  };
 
   return `
     <svg width="${width}" height="${height}" xmlns="http://www.w3.org/2000/svg">
@@ -164,7 +170,7 @@ export function generateClassicOverlay(
         </linearGradient>
         
         <!-- Box shadow filter -->
-        <filter id="classicShadow" x="-50%" y="-50%" width="200%" height="200%">
+        <filter id="classicShadow" ${createBoxFilterRegion(contentBox, 3 * 4 + 2)}>
           <feDropShadow dx="0" dy="2" stdDeviation="4" flood-color="rgba(0,0,0,0.1)"/>
         </filter>
       </defs>
@@ -174,10 +180,10 @@ export function generateClassicOverlay(
       
       <!-- Main content background with shadow -->
       <rect 
-        x="${padding - 10}" 
-        y="${headerHeight}" 
-        width="${contentWidth + 20}" 
-        height="${height - headerHeight - padding}" 
+        x="${contentBox.x}"
+        y="${contentBox.y}"
+        width="${contentBox.width}"
+        height="${contentBox.height}"
         fill="url(#classicGradient)"
         rx="8"
         filter="url(#classicShadow)"
