@@ -364,6 +364,8 @@ main().catch((error) => {
   created. Hostnames with private or mixed public/private DNS results are also rejected.
 - HTTPS-to-HTTP redirects are rejected when `security.httpsOnly` is enabled.
 - Remote SVG images are disabled by default and sanitized when explicitly enabled.
+- Pages are limited to 1 MiB. Pages whose HTML expands into more than 400,000 elements, or leaves
+  thousands of different formatting tags open, are rejected with `FETCH_ERROR`.
 - Metadata text fields are limited to 10,000 characters. Template numeric fields, CSS font weights,
   and gradient size are validated before Sharp work begins.
 - Each process renders at most 4 images at once and queues 32 more; downloading background images

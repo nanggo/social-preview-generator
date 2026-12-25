@@ -365,6 +365,8 @@ main().catch((error) => {
   차단합니다. private 결과나 public/private가 섞인 DNS 결과를 가진 hostname도 거부합니다.
 - `security.httpsOnly`를 사용하면 HTTPS에서 HTTP로 향하는 redirect를 거부합니다.
 - 원격 SVG 이미지는 기본으로 비활성화되며, 명시적으로 허용해도 정제 후 처리합니다.
+- 페이지는 1MiB로 제한합니다. HTML을 파싱한 요소가 400,000개를 넘거나 서로 다른 서식 태그
+  수천 개를 닫지 않은 페이지는 `FETCH_ERROR`로 거부합니다.
 - 메타데이터 text 필드는 10,000자로 제한합니다. Sharp 작업 전에 템플릿 숫자 필드, CSS
   font weight 및 gradient 크기를 검증합니다.
 - 한 process는 이미지를 동시에 4개까지 렌더링하고 32개까지 대기시킵니다. 배경 이미지

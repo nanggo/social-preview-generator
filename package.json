@@ -59,6 +59,7 @@
     "file-type": "^22.3.0",
     "jsdom": "^29.1.1",
     "open-graph-scraper": "~6.13.0",
+    "parse5": "^8.1.1",
     "sharp": "^0.35.6"
   },
   "pnpm": {
@@ -88,7 +89,6 @@
     "@typescript-eslint/parser": "^8.75.0",
     "@vitest/coverage-v8": "^5.1.2",
     "eslint": "^10.17.0",
-    "parse5": "^8.1.1",
     "prettier": "^3.10.2",
     "typescript": "^6.0.3",
     "vite": "^8.4.2",
