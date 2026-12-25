@@ -6,7 +6,7 @@
 import sharp, { type ResizeOptions, type Sharp } from 'sharp';
 import { PreviewGeneratorError, ErrorType } from '../types';
 import { JSDOM } from 'jsdom';
-import DOMPurify from 'dompurify';
+import DOMPurify, { type Config } from 'dompurify';
 import * as os from 'os';
 import { getCachedMetadata, metadataCache } from './sharp-cache';
 import { logger } from './logger';
@@ -20,8 +20,10 @@ import {
   PROCESSING_TIMEOUT,
   ALLOWED_IMAGE_FORMATS,
   ALLOWED_SVG_TAGS,
+  SCREENED_SVG_TAGS,
   FORBIDDEN_SVG_TAGS,
   ALLOWED_SVG_ATTRIBUTES,
+  URI_CHECKED_SVG_ATTRIBUTES,
   FORBIDDEN_SVG_ATTRIBUTES,
   ALLOWED_SVG_URI_PATTERN,
   ALLOWED_SVG_NAMESPACES,
@@ -38,9 +40,42 @@ type AllowedImageFormat = typeof ALLOWED_IMAGE_FORMATS extends Set<infer T> ? T 
 // DOMPurify applies ALLOWED_URI_REGEXP to every attribute that is not marked URI-safe.
 // Preserve ordinary SVG geometry/text values while keeping paint attributes subject to
 // the external-reference policy because fill and stroke may contain url(...) values.
+const URI_CHECKED_ATTRIBUTE_NAMES = new Set<string>(URI_CHECKED_SVG_ATTRIBUTES);
 const NON_URI_SVG_ATTRIBUTES = ALLOWED_SVG_ATTRIBUTES.filter(
-  attribute => attribute !== 'fill' && attribute !== 'stroke'
+  attribute => !URI_CHECKED_ATTRIBUTE_NAMES.has(attribute)
 );
+
+// Do not add USE_PROFILES: DOMPurify ignores ALLOWED_TAGS and ALLOWED_ATTR when it is set.
+const SVG_SANITIZER_CONFIG: Config = {
+  // KEEP_CONTENT: false drops text nodes unless '#text' is listed
+  ALLOWED_TAGS: ['#text', ...ALLOWED_SVG_TAGS],
+  ALLOWED_ATTR: [...ALLOWED_SVG_ATTRIBUTES],
+  ADD_URI_SAFE_ATTR: NON_URI_SVG_ATTRIBUTES,
+  // Allow colors and local fragment references, but no external resources
+  ALLOWED_URI_REGEXP: ALLOWED_SVG_URI_PATTERN,
+
+  // Explicitly forbid dangerous tags (in addition to not allowing them)
+  FORBID_TAGS: [...FORBIDDEN_SVG_TAGS],
+
+  // Explicitly forbid dangerous attributes
+  FORBID_ATTR: [...FORBIDDEN_SVG_ATTRIBUTES],
+  // Security-hardened configuration
+  KEEP_CONTENT: false,           // Don't keep content of removed elements
+  RETURN_DOM: false,            // Return string, not DOM
+  RETURN_DOM_FRAGMENT: false,   // Return string, not DOM fragment
+  SANITIZE_DOM: true,           // Sanitize DOM properties
+  WHOLE_DOCUMENT: false,        // Only sanitize fragment
+  FORCE_BODY: false,            // Don't wrap in body
+  SAFE_FOR_TEMPLATES: false,    // More restrictive parsing
+  ALLOW_DATA_ATTR: false,       // Block data-* attributes (can store scripts)
+  ALLOW_ARIA_ATTR: false,       // Block aria-* attributes, which bypass ALLOWED_ATTR
+  ALLOW_UNKNOWN_PROTOCOLS: false, // Block unknown protocols
+  ALLOWED_NAMESPACES: [...ALLOWED_SVG_NAMESPACES], // Only SVG namespace
+};
+
+const SCREENED_TAG_NAMES = new Set<string>(SCREENED_SVG_TAGS.map(tag => tag.toLowerCase()));
+const ALLOWED_TAG_NAMES = new Set<string>(ALLOWED_SVG_TAGS.map(tag => tag.toLowerCase()));
+const FORBIDDEN_ATTRIBUTE_NAMES = new Set<string>(FORBIDDEN_SVG_ATTRIBUTES);
 
 interface FileTypeResult {
   readonly ext: string;
@@ -267,6 +302,42 @@ async function validateImageFormat(imageBuffer: Buffer): Promise<void> {
 }
 
 /**
+ * List the forbidden tags and attributes in an SVG element that DOMPurify dropped unread
+ */
+function listForbiddenContent(dropped: Element): string[] {
+  const found: string[] = [];
+  const pending = isSvgElement(dropped, SCREENED_TAG_NAMES) ? [dropped] : [];
+
+  for (let element = pending.pop(); element; element = pending.pop()) {
+    for (const { name, value } of element.attributes) {
+      if (name.startsWith('on') || FORBIDDEN_ATTRIBUTE_NAMES.has(name)) {
+        found.push(`${name}="${value}"`);
+      }
+    }
+
+    // Not element.children: iterating it in jsdom takes quadratic time
+    for (const node of element.childNodes) {
+      if (node.nodeType !== 1) continue;
+      const child = node as Element;
+      if (isSvgElement(child, SCREENED_TAG_NAMES) || isSvgElement(child, ALLOWED_TAG_NAMES)) {
+        pending.push(child);
+      } else {
+        found.push(`<${String(child.nodeName).toLowerCase()}>`);
+      }
+    }
+  }
+
+  return found;
+}
+
+function isSvgElement(node: Element, tagNames: ReadonlySet<string>): boolean {
+  // Namespace first: form controls can shadow nodeName on HTML elements
+  return (
+    node.namespaceURI === ALLOWED_SVG_NAMESPACES[0] && tagNames.has(node.nodeName.toLowerCase())
+  );
+}
+
+/**
  * Validate SVG content for security risks using DOMPurify and return cleaned bytes
  */
 export async function validateSvgContent(svgBuffer: Buffer): Promise<Buffer> {
@@ -284,38 +355,16 @@ export async function validateSvgContent(svgBuffer: Buffer): Promise<Buffer> {
     // Use cached DOMPurify singleton for performance
     const purify = getDOMPurify();
 
-    // Configure DOMPurify for strict SVG sanitization with detailed reporting
-    const cleanSvg = purify.sanitize(svgContent, {
-      USE_PROFILES: { svg: true, svgFilters: true },
-      ALLOWED_TAGS: [...ALLOWED_SVG_TAGS],
-      ALLOWED_ATTR: [...ALLOWED_SVG_ATTRIBUTES],
-      ADD_URI_SAFE_ATTR: [...NON_URI_SVG_ATTRIBUTES],
-      // Allow colors and local fragment references, but no external resources
-      ALLOWED_URI_REGEXP: ALLOWED_SVG_URI_PATTERN,
-      
-      // Explicitly forbid dangerous tags (in addition to not allowing them)
-      FORBID_TAGS: [...FORBIDDEN_SVG_TAGS],
-      
-      // Explicitly forbid dangerous attributes
-      FORBID_ATTR: [...FORBIDDEN_SVG_ATTRIBUTES],
-      // Security-hardened configuration
-      KEEP_CONTENT: false,           // Don't keep content of removed elements
-      RETURN_DOM: false,            // Return string, not DOM
-      RETURN_DOM_FRAGMENT: false,   // Return string, not DOM fragment
-      SANITIZE_DOM: true,           // Sanitize DOM properties
-      WHOLE_DOCUMENT: false,        // Only sanitize fragment
-      FORCE_BODY: false,            // Don't wrap in body
-      SAFE_FOR_TEMPLATES: false,    // More restrictive parsing
-      ALLOW_DATA_ATTR: false,       // Block data-* attributes (can store scripts)
-      ALLOW_UNKNOWN_PROTOCOLS: false, // Block unknown protocols
-      ALLOWED_NAMESPACES: [...ALLOWED_SVG_NAMESPACES], // Only SVG namespace
-    });
+    const cleanSvg = purify.sanitize(svgContent, SVG_SANITIZER_CONFIG);
 
-    // Extract sanitization information from DOMPurify result
-    const sanitizationInfo = purify.removed;
+    // Extract sanitization information from DOMPurify result, without the <body> wrapper that
+    // it parses the SVG into and always reports as removed
+    const sanitizationInfo = purify.removed.filter(
+      item => !('element' in item && item.element.nodeName === 'BODY')
+    );
     
     // Check if DOMPurify removed any potentially malicious content
-    if (sanitizationInfo && sanitizationInfo.length > 0) {
+    if (sanitizationInfo.length > 0) {
       // Log what was removed for security monitoring
       const removedElements = sanitizationInfo
         .map((item: unknown) => {
@@ -344,7 +393,12 @@ export async function validateSvgContent(svgBuffer: Buffer): Promise<Buffer> {
 
           return 'unknown';
         })
-        .filter((item): item is string => item !== 'unknown');
+        .filter((item): item is string => item !== 'unknown')
+        .concat(
+          sanitizationInfo.flatMap(item =>
+            'element' in item ? listForbiddenContent(item.element as Element) : []
+          )
+        );
 
       // Block SVG if dangerous elements/attributes were removed
       // Only block for truly dangerous content, not just structural HTML elements
@@ -371,10 +425,13 @@ export async function validateSvgContent(svgBuffer: Buffer): Promise<Buffer> {
       }
 
       // Log warning for other removed content (might be overly strict filtering)
-      logger.warn('SVG sanitization removed elements', {
-        operation: 'svg-sanitization',
-        metadata: { removedElements },
-      });
+      // Comments are removed too, but have no name to report
+      if (removedElements.length > 0) {
+        logger.warn('SVG sanitization removed elements', {
+          operation: 'svg-sanitization',
+          metadata: { removedElements },
+        });
+      }
     }
 
     // Validate that the result is still a valid SVG
@@ -392,39 +449,6 @@ export async function validateSvgContent(svgBuffer: Buffer): Promise<Buffer> {
     }
 
     // DOMPurify failed - likely malformed or malicious SVG
-    throw new PreviewGeneratorError(
-      ErrorType.IMAGE_ERROR,
-      `SVG sanitization failed: ${error instanceof Error ? error.message : String(error)}`
-    );
-  }
-}
-
-/**
- * Sanitize SVG content and return cleaned result for testing
- */
-export function sanitizeSvgContent(svgContent: string): string {
-  try {
-    // Use cached DOMPurify singleton for performance
-    const purify = getDOMPurify();
-
-    // Use the same configuration as validateSvgContent - simplified for debugging
-    const cleanSvg = purify.sanitize(svgContent, {
-      USE_PROFILES: { svg: true, svgFilters: true },
-      ALLOWED_TAGS: [...ALLOWED_SVG_TAGS],
-      ALLOWED_ATTR: [...ALLOWED_SVG_ATTRIBUTES],
-      ADD_URI_SAFE_ATTR: [...NON_URI_SVG_ATTRIBUTES],
-      ALLOWED_URI_REGEXP: ALLOWED_SVG_URI_PATTERN,
-      FORBID_TAGS: [...FORBIDDEN_SVG_TAGS],
-      FORBID_ATTR: [...FORBIDDEN_SVG_ATTRIBUTES],
-      KEEP_CONTENT: false,
-      RETURN_DOM: false,
-      SANITIZE_DOM: true,
-      ALLOW_DATA_ATTR: false,
-      ALLOW_UNKNOWN_PROTOCOLS: false,
-    });
-
-    return cleanSvg;
-  } catch (error) {
     throw new PreviewGeneratorError(
       ErrorType.IMAGE_ERROR,
       `SVG sanitization failed: ${error instanceof Error ? error.message : String(error)}`
