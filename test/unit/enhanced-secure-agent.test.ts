@@ -408,6 +408,48 @@ describe('Enhanced Secure Agent', () => {
       cleanup();
     });
 
+    it.each([
+      { protocol: 'HTTP', createAgent: createEnhancedSecureHttpAgent, base: http.Agent, event: 'connect' },
+      { protocol: 'HTTPS', createAgent: createEnhancedSecureHttpsAgent, base: https.Agent, event: 'secureConnect' },
+    ])('destroys an $protocol socket that connected to an address DNS did not return', async ({
+      createAgent,
+      base,
+      event,
+    }) => {
+      const cleanup = mockDNSLookup('rebound.test', [{ address: '1.2.3.4', family: 4 }]);
+      mockIsPrivateOrReservedIP.mockReturnValue(false);
+      await validateRequestSecurity('https://rebound.test/');
+
+      const connectTo = (remoteAddress: string) => {
+        const listeners = new Map<string, () => void>();
+        const destroy = vi.fn();
+        const socket = {
+          remoteAddress,
+          destroy,
+          on: (name: string, listener: () => void) => listeners.set(name, listener),
+        } as unknown as net.Socket;
+        const createConnection = vi
+          .spyOn(base.prototype, 'createConnection')
+          .mockImplementation(() => socket);
+        try {
+          createAgent().createConnection({ host: 'rebound.test', port: 443 });
+        } finally {
+          createConnection.mockRestore();
+        }
+        listeners.get(event)?.();
+        return destroy;
+      };
+
+      try {
+        expect(connectTo('1.2.3.4')).not.toHaveBeenCalled();
+        expect(connectTo('5.6.7.8')).toHaveBeenCalledWith(
+          expect.objectContaining({ type: ErrorType.VALIDATION_ERROR })
+        );
+      } finally {
+        cleanup();
+      }
+    });
+
     it('should block connections where socket IP differs from DNS (async TOCTOU protection)', async () => {
       const cleanup = mockDNSLookup('malicious.com', [
         { address: '8.8.8.8', family: 4 } // DNS resolves to public IP
