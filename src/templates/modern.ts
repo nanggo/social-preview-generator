@@ -7,7 +7,12 @@ import { TemplateConfig, PreviewOptions, ExtractedMetadata } from '../types';
 import { escapeXml, adjustBrightness, wrapText } from '../utils';
 import { validateColor } from '../utils/validators';
 import { SYSTEM_FONT_STACK, buildFontStack } from '../constants/fonts';
-import { createSvgStyleCdata, layoutCenteredTitleDescription } from './shared';
+import {
+  createBoxFilterRegion,
+  createSvgStyleCdata,
+  createTextShadowFilter,
+  layoutCenteredTitleDescription,
+} from './shared';
 
 /**
  * Modern template configuration
@@ -121,6 +126,12 @@ export function generateModernOverlay(
   const titleY = layout.titleStartY;
   const descY = layout.descStartY;
   const totalContentHeight = layout.totalContentHeight;
+  const contentBox = {
+    x: padding - 20,
+    y: contentStartY - 20,
+    width: width - padding * 2 + 40,
+    height: totalContentHeight + 40,
+  };
 
   return `
     <svg width="${width}" height="${height}" xmlns="http://www.w3.org/2000/svg">
@@ -131,7 +142,7 @@ export function generateModernOverlay(
             font-size: ${titleFontSize}px; 
             font-weight: 800; 
             fill: ${textColor};
-            filter: drop-shadow(0 4px 6px rgba(0,0,0,0.4));
+            filter: url(#titleShadow);
             letter-spacing: -0.02em;
           }
           .description { 
@@ -140,7 +151,7 @@ export function generateModernOverlay(
             font-weight: 400; 
             fill: ${textColor};
             opacity: 0.95;
-            filter: drop-shadow(0 2px 4px rgba(0,0,0,0.3));
+            filter: url(#descriptionShadow);
             letter-spacing: -0.01em;
           }
           .siteName { 
@@ -174,9 +185,33 @@ export function generateModernOverlay(
         </linearGradient>
         
         <!-- Blur filter for background -->
-        <filter id="blur" x="-50%" y="-50%" width="200%" height="200%">
+        <filter id="blur" ${createBoxFilterRegion(contentBox, 3 * 3)}>
           <feGaussianBlur in="SourceGraphic" stdDeviation="3" />
         </filter>
+
+        <!-- Text shadows -->
+        ${createTextShadowFilter({
+          id: 'titleShadow',
+          canvasWidth: width,
+          firstBaselineY: titleY,
+          lineCount: titleLines.length,
+          fontSize: titleFontSize,
+          lineHeight: titleLineHeight,
+          dy: 4,
+          stdDeviation: 6,
+          color: 'rgba(0,0,0,0.4)',
+        })}
+        ${createTextShadowFilter({
+          id: 'descriptionShadow',
+          canvasWidth: width,
+          firstBaselineY: descY,
+          lineCount: descLines.length,
+          fontSize: descFontSize,
+          lineHeight: descLineHeight,
+          dy: 2,
+          stdDeviation: 4,
+          color: 'rgba(0,0,0,0.3)',
+        })}
       </defs>
       
       <!-- Background overlay -->
@@ -193,10 +228,10 @@ export function generateModernOverlay(
       
       <!-- Content container with subtle background -->
       <rect 
-        x="${padding - 20}" 
-        y="${contentStartY - 20}" 
-        width="${width - padding * 2 + 40}" 
-        height="${totalContentHeight + 40}" 
+        x="${contentBox.x}"
+        y="${contentBox.y}"
+        width="${contentBox.width}"
+        height="${contentBox.height}"
         fill="rgba(0,0,0,0.2)" 
         rx="8"
         filter="url(#blur)"

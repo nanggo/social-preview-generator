@@ -18,6 +18,7 @@ import { SYSTEM_FONT_STACK, buildFontStack } from '../constants/fonts';
 import { fetchImage } from './metadata-extractor';
 import { beginFontAwareRender } from './font-setup';
 import { renderOverlaySvg } from './overlay-generator';
+import { createTextShadowFilter } from '../templates/shared';
 import {
   createTransparentCanvas,
   normalizeMetadataForRendering,
@@ -273,7 +274,7 @@ async function generateTextOverlay(
             font-size: ${titleFontSize}px; 
             font-weight: 700; 
             fill: ${textColor};
-            filter: drop-shadow(0 2px 4px rgba(0,0,0,0.3));
+            filter: url(#titleShadow);
           }
           .description { 
             font-family: ${sansFontStack}; 
@@ -281,7 +282,7 @@ async function generateTextOverlay(
             font-weight: 400; 
             fill: ${textColor};
             opacity: 0.9;
-            filter: drop-shadow(0 1px 2px rgba(0,0,0,0.3));
+            filter: url(#descriptionShadow);
           }
           .siteName { 
             font-family: ${sansFontStack}; 
@@ -295,6 +296,28 @@ async function generateTextOverlay(
           <stop offset="0%" style="stop-color:rgba(0,0,0,0.6);stop-opacity:1" />
           <stop offset="100%" style="stop-color:rgba(0,0,0,0.2);stop-opacity:1" />
         </linearGradient>
+        ${createTextShadowFilter({
+          id: 'titleShadow',
+          canvasWidth: width,
+          firstBaselineY: titleY,
+          lineCount: titleLines.length,
+          fontSize: titleFontSize,
+          lineHeight: titleLineHeight,
+          dy: 2,
+          stdDeviation: 4,
+          color: 'rgba(0,0,0,0.3)',
+        })}
+        ${createTextShadowFilter({
+          id: 'descriptionShadow',
+          canvasWidth: width,
+          firstBaselineY: descY,
+          lineCount: descLines.length,
+          fontSize: descFontSize,
+          lineHeight: descLineHeight,
+          dy: 1,
+          stdDeviation: 2,
+          color: 'rgba(0,0,0,0.3)',
+        })}
       </defs>
       
       <!-- Semi-transparent overlay for better text readability -->
