@@ -1,5 +1,5 @@
 import { vi } from 'vitest';
-// Tests for PR review fixes: IP validation, SVG security, and MIME type handling
+// Tests for PR review fixes: IP validation and SVG security
 import { validateImageBuffer } from '../../src/utils/image-security';
 import { PreviewGeneratorError } from '../../src/types';
 import dns from 'dns';
@@ -156,54 +156,11 @@ describe('PR Review Fixes', () => {
     });
   });
 
-  describe('SVG MIME Type Conditional Handling', () => {
-    // Note: These tests focus on the MIME type logic in fetchImage
-    // The actual HTTP requests are mocked in other test files
-
-    it('should reject SVG MIME type when allowSvg is false', async () => {
-      const { fetchImage } = await import('../../src/core/metadata-extractor');
-      
-      // This tests the MIME type checking logic
-      // The ALLOWED_MIME_TYPES set should not include 'image/svg+xml' when allowSvg is false
-      const ALLOWED_MIME_TYPES = new Set([
-        'image/jpeg',
-        'image/png',
-        'image/gif',
-        'image/webp',
-        'image/bmp',
-        'image/tiff',
-      ]);
-
-      expect(ALLOWED_MIME_TYPES.has('image/svg+xml')).toBe(false);
-    });
-
-    it('should allow SVG MIME type when allowSvg is true', () => {
-      // Test the conditional MIME type addition logic
-      const ALLOWED_MIME_TYPES = new Set([
-        'image/jpeg',
-        'image/png',
-        'image/gif',
-        'image/webp',
-        'image/bmp',
-        'image/tiff',
-      ]);
-
-      // Simulate the allowSvg logic from fetchImage
-      const allowSvg = true;
-      if (allowSvg) {
-        ALLOWED_MIME_TYPES.add('image/svg+xml');
-      }
-
-      expect(ALLOWED_MIME_TYPES.has('image/svg+xml')).toBe(true);
-    });
-  });
-
   describe('Integration Test: All Security Fixes Working Together', () => {
     it('should handle complex security scenario with multiple validations', async () => {
-      // Test that all three fixes work together:
+      // Test that both fixes work together:
       // 1. Multi-IP validation (mocked)
       // 2. Enhanced SVG security
-      // 3. Conditional SVG MIME type handling
 
       mockDnsLookup.mockImplementation(((hostname: string, options: any, callback: any) => {
         // Return safe IPs to pass IP validation
@@ -250,7 +207,6 @@ describe('PR Review Fixes', () => {
       expect(agent).toBeDefined(); // Secure agent created
       
       // SVG security already tested above
-      // MIME type security tested in other test cases
     });
   });
 });
