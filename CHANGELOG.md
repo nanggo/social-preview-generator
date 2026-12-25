@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.0
 
 ### Breaking changes
 
@@ -9,6 +9,18 @@
 ### Security
 
 - Read metadata directly with parse5 to remove the vulnerable domutils dependency brought in by open-graph-scraper and Cheerio.
+- Reject overly complex HTML with `FETCH_ERROR` and enforce the SVG allowlist when remote SVGs are enabled.
+
+### Fixes
+
+- Decode non-UTF-8 pages using byte order marks, HTTP headers and HTML charset declarations.
+- Keep populated metadata when duplicate tags are empty and try other image candidates when a URL is unusable.
+- Wrap Japanese and Chinese text across lines.
+
+### Performance
+
+- Share work for identical concurrent previews when caching is enabled.
+- Load HTML and SVG parsers on first use and limit shadow filters to the affected area.
 
 ## 0.6.2
 
