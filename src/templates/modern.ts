@@ -11,6 +11,7 @@ import {
   createBoxFilterRegion,
   createSvgStyleCdata,
   createTextShadowFilter,
+  fitLabel,
   layoutCenteredTitleDescription,
 } from './shared';
 
@@ -109,6 +110,10 @@ export function generateModernOverlay(
         'inter'
       )
     : [];
+
+  const labelWidth = width - padding;
+  const siteName = fitLabel(metadata.siteName?.toUpperCase(), labelWidth, siteNameFontSize, 0.05);
+  const domain = fitLabel(metadata.domain, labelWidth, 18);
 
   const TITLE_DESCRIPTION_GAP = 30;
   const layout = layoutCenteredTitleDescription({
@@ -277,10 +282,10 @@ export function generateModernOverlay(
       <g transform="translate(${padding}, ${height - padding})">
         <!-- Site name -->
         ${
-          metadata.siteName
+          siteName
             ? `
           <text x="0" y="-30" class="siteName">
-            ${escapeXml(metadata.siteName.toUpperCase())}
+            ${escapeXml(siteName)}
           </text>
         `
             : ''
@@ -288,10 +293,10 @@ export function generateModernOverlay(
         
         <!-- Domain -->
         ${
-          metadata.domain
+          domain
             ? `
           <text x="0" y="-8" class="domain">
-            ${escapeXml(metadata.domain)}
+            ${escapeXml(domain)}
           </text>
         `
             : ''

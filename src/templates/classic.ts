@@ -7,7 +7,7 @@ import { TemplateConfig, PreviewOptions, ExtractedMetadata } from '../types';
 import { escapeXml, wrapText, adjustBrightness } from '../utils';
 import { validateColor } from '../utils/validators';
 import { SERIF_FONT_STACK, SYSTEM_FONT_STACK, buildFontStack } from '../constants/fonts';
-import { createBoxFilterRegion, createSvgStyleCdata } from './shared';
+import { createBoxFilterRegion, createSvgStyleCdata, fitLabel } from './shared';
 
 /**
  * Classic template configuration
@@ -109,6 +109,11 @@ export function generateClassicOverlay(
       )
     : [];
 
+  const labelWidth = width - padding;
+  const siteName = fitLabel(metadata.siteName, labelWidth, siteNameFontSize, 0.1);
+  const domain = fitLabel(metadata.domain, labelWidth, 16);
+  const placeholderLabel = fitLabel(metadata.siteName || 'IMAGE', imageWidth + padding * 2, 14);
+
   // Vertical positioning
   const headerHeight = 40;
   const contentStartY = headerHeight + padding;
@@ -195,10 +200,10 @@ export function generateClassicOverlay(
       
       <!-- Site name in header -->
       ${
-        metadata.siteName
+        siteName
           ? `
         <text x="${padding}" y="${headerHeight - 10}" class="classic-sitename">
-          ${escapeXml(metadata.siteName)}
+          ${escapeXml(siteName)}
         </text>
       `
           : ''
@@ -241,10 +246,10 @@ export function generateClassicOverlay(
       <!-- Bottom section with domain -->
       <g transform="translate(${padding}, ${height - 40})">
         ${
-          metadata.domain
+          domain
             ? `
           <text x="0" y="0" class="classic-domain">
-            ${escapeXml(metadata.domain)}
+            ${escapeXml(domain)}
           </text>
         `
             : ''
@@ -277,7 +282,7 @@ export function generateClassicOverlay(
             fill="${accentColor}" 
             opacity="0.4"
           >
-            ${metadata.siteName ? escapeXml(metadata.siteName) : 'IMAGE'}
+            ${escapeXml(placeholderLabel)}
           </text>
         </g>
       `
