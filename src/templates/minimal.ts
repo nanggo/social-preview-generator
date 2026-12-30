@@ -7,7 +7,11 @@ import { TemplateConfig, PreviewOptions, ExtractedMetadata } from '../types';
 import { escapeXml, wrapText } from '../utils';
 import { validateColor } from '../utils/validators';
 import { SYSTEM_FONT_STACK, buildFontStack } from '../constants/fonts';
-import { createSvgStyleCdata, layoutCenteredTitleDescription } from './shared';
+import {
+  createSvgStyleCdata,
+  fitLabel,
+  layoutCenteredTitleDescription,
+} from './shared';
 
 /**
  * Minimal template configuration
@@ -104,6 +108,9 @@ export function generateMinimalOverlay(
         'inter'
       )
     : [];
+
+  const siteName = fitLabel(metadata.siteName?.toUpperCase(), width, siteNameFontSize, 0.2);
+  const domain = fitLabel(metadata.domain, width, 14, 0.05);
 
   const TITLE_DESCRIPTION_GAP = 60;
   const layout = layoutCenteredTitleDescription({
@@ -203,20 +210,20 @@ export function generateMinimalOverlay(
       <!-- Bottom section - minimal branding -->
       <g transform="translate(${width / 2}, ${height - 80})">
         ${
-          metadata.siteName
+          siteName
             ? `
           <text x="0" y="0" class="minimal-sitename" text-anchor="middle">
-            ${escapeXml(metadata.siteName.toUpperCase())}
+            ${escapeXml(siteName)}
           </text>
         `
             : ''
         }
         
         ${
-          metadata.domain
+          domain
             ? `
           <text x="0" y="25" class="minimal-domain" text-anchor="middle">
-            ${escapeXml(metadata.domain)}
+            ${escapeXml(domain)}
           </text>
         `
             : ''

@@ -1,3 +1,34 @@
+import { estimateGraphemeWidth, graphemeSegmenter } from '../utils/text-width';
+
+/** Space kept free beside a shortened label. */
+const LABEL_EDGE_MARGIN = 20;
+
+/**
+ * Shorten a one-line label, such as a site name, that is wider than the visible space for it.
+ * Text beyond the canvas is invisible, but laying it out can block a render for many seconds.
+ */
+export function fitLabel(
+  text: string | undefined,
+  visibleWidth: number,
+  fontSize: number,
+  letterSpacingEm = 0
+): string {
+  const label = (text ?? '').replace(/\s+/gu, ' ').trim();
+  const ellipsis = '...';
+  const widthOf = (grapheme: string): number =>
+    estimateGraphemeWidth(grapheme, fontSize) + fontSize * letterSpacingEm;
+  const shortenedWidth = visibleWidth - LABEL_EDGE_MARGIN - ellipsis.length * widthOf('.');
+  let width = 0;
+  let shortenedEnd = 0;
+
+  for (const { segment, index } of graphemeSegmenter.segment(label)) {
+    width += widthOf(segment);
+    if (width > visibleWidth) return label.slice(0, shortenedEnd).trimEnd() + ellipsis;
+    if (width <= shortenedWidth) shortenedEnd = index + segment.length;
+  }
+  return label;
+}
+
 export interface CenteredTitleDescriptionLayout {
   contentStartY: number;
   titleStartY: number;
